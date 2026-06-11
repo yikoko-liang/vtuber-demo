@@ -487,7 +487,7 @@ async function initLive2D(){
   if(!(window.PIXI&&PIXI.live2d&&PIXI.live2d.Live2DModel)){console.warn('Live2D 运行时未加载,使用静态立绘');return;}
   let src=null;
   if(location.protocol.startsWith('http')){
-    try{const r=await fetch('/api/live2d/model');const j=await r.json();if(j.url)src=j.url;}catch(e){}
+    try{const r=await fetch('api/live2d/model');const j=await r.json();if(j.url)src=j.url;}catch(e){}
   }
   if(!src)src=L2D_FALLBACK;
   try{
@@ -603,7 +603,7 @@ function memorizeLocal(user,msg,replyText,emotion){
 
 async function loadGraphFromServer(){
   try{
-    const r=await fetch('/api/memory/graph');
+    const r=await fetch('api/memory/graph');
     const g=await r.json();
     memory=g;
     if(graphActive){initGraph();}
@@ -679,7 +679,7 @@ let curReply={user:'',emotion:'平静',audioPlayed:false};
 
 function connectWS(){
   if(!location.protocol.startsWith('http')) { startMock('file:// 打开,本地模拟模式;启动后端并访问 http://localhost:8000 体验真实链路'); return; }
-  try{ ws=new WebSocket(`ws://${location.host}/ws`); }
+  try{ const _wp=location.protocol==='https:'?'wss:':'ws:'; ws=new WebSocket(`${_wp}//${location.host}${location.pathname}ws`); }
   catch(e){ startMock('无法建立 WebSocket,已回退本地模拟'); return; }
   const failTimer=setTimeout(()=>{try{ws.close()}catch(e){}},4000);
 
