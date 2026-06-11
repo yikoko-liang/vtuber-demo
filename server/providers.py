@@ -1,11 +1,17 @@
 """LLM / TTS / Embedding Provider 封装
+- CosyVoiceTTS : cosyvoice-v3-flash (CosyVoice3), WebSocket duplex 流式, 支持复刻音色
 - DeepSeekLLM : deepseek-v4-pro, OpenAI 兼容, 流式; 思考模式显式关闭(降首token延迟)
   注意: API 无状态, 多轮上下文由调用方自行拼接 messages (见 api-docs.deepseek.com/guides/multi_round_chat)
 - QwenTTS     : qwen3-tts-flash, DashScope HTTP + X-DashScope-SSE 流式, 返回 base64 PCM 块
 - Embedder    : DashScope text-embedding-v4 (OpenAI 兼容端点), 记忆 RAG 用
 """
+import asyncio
+import base64
 import json
+import uuid
+
 import httpx
+import websockets
 from openai import AsyncOpenAI
 
 
@@ -121,6 +127,72 @@ class QwenTTS:
 
     async def close(self):
         await self._client.aclose()
+
+
+class CosyVoiceTTS:
+    """CosyVoice3 (cosyvoice-v3-flash) WebSocket 双工流式合成,支持复刻音色。
+    协议: run-task → task-started → continue-task(文本) → finish-task → binary音频流 → task-finished
+    输出 PCM 24kHz/16bit/mono(base64),与前端播放器一致。
+    """
+    WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
+
+    def __init__(self, api_key: str, voice: str, model: str = "cosyvoice-v3-flash"):
+        self.api_key = api_key
+        self.voice = voice
+        self.model = model
+
+    async def _stream_once(self, text: str):
+        tid = uuid.uuid4().hex
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        async with websockets.connect(self.WS_URL, additional_headers=headers,
+                                      proxy=None, max_size=None,
+                                      open_timeout=10, close_timeout=5) as ws:
+            await ws.send(json.dumps({
+                "header": {"action": "run-task", "task_id": tid, "streaming": "duplex"},
+                "payload": {
+                    "task_group": "audio", "task": "tts", "function": "SpeechSynthesizer",
+                    "model": self.model,
+                    "parameters": {"text_type": "PlainText", "voice": self.voice,
+                                   "format": "pcm", "sample_rate": 24000,
+                                   "language_hints": ["zh"]},
+                    "input": {},
+                }}))
+            while True:
+                msg = await asyncio.wait_for(ws.recv(), 20)
+                if isinstance(msg, (bytes, bytearray)):
+                    yield base64.b64encode(msg).decode()
+                    continue
+                ev = json.loads(msg)
+                e = ev.get("header", {}).get("event")
+                if e == "task-started":
+                    await ws.send(json.dumps({
+                        "header": {"action": "continue-task", "task_id": tid, "streaming": "duplex"},
+                        "payload": {"input": {"text": text}}}))
+                    await ws.send(json.dumps({
+                        "header": {"action": "finish-task", "task_id": tid, "streaming": "duplex"},
+                        "payload": {"input": {}}}))
+                elif e == "task-finished":
+                    return
+                elif e == "task-failed":
+                    raise RuntimeError(
+                        f"cosyvoice {ev['header'].get('error_code')}: "
+                        f"{ev['header'].get('error_message', '')[:200]}")
+
+    async def stream(self, text: str):
+        """失败自动重试2次;已出过音频块则不重试,避免重复播报。"""
+        last = None
+        for _ in range(3):
+            got = False
+            try:
+                async for b in self._stream_once(text):
+                    got = True
+                    yield b
+                return
+            except Exception as e:
+                if got:
+                    raise
+                last = e
+        raise last
 
 
 class Embedder:

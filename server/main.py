@@ -16,7 +16,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from providers import DeepSeekLLM, QwenTTS, Embedder
+from providers import DeepSeekLLM, QwenTTS, CosyVoiceTTS, Embedder
 from memory import MemoryStore
 
 ROOT = Path(__file__).resolve().parent          # server/
@@ -45,8 +45,18 @@ def load_keys():
 
 DS_KEY, QW_KEY = load_keys()
 llm = DeepSeekLLM(DS_KEY)
-tts = QwenTTS(QW_KEY, voice="Cherry")
 embedder = Embedder(QW_KEY)
+
+# TTS:有克隆音色(voice_id.txt,由 clone_voice.py 生成)→ CosyVoice3 复刻音色
+#     没有 → 回退 qwen3-tts 系统音色 Cherry
+VOICE_FILE = ROOT / "voice_id.txt"
+if VOICE_FILE.exists() and VOICE_FILE.read_text(encoding="utf-8").strip():
+    _vid = VOICE_FILE.read_text(encoding="utf-8").strip()
+    tts = CosyVoiceTTS(QW_KEY, voice=_vid)
+    print(f"[tts] CosyVoice3 克隆音色: {_vid}")
+else:
+    tts = QwenTTS(QW_KEY, voice="Cherry")
+    print("[tts] 未发现 voice_id.txt,使用 qwen3-tts Cherry;运行 clone_voice.py 可克隆音色")
 
 # ---------- 人设 ----------
 def load_persona():
@@ -584,8 +594,8 @@ async def ws_endpoint(ws: WebSocket):
     global bot_enabled, live_on, greeted
     await ws.accept()
     clients.add(ws)
-    await ws.send_text(json.dumps({"type": "hello", "llm": "deepseek-v4-pro",
-                                   "tts": "qwen3-tts-flash", "mode": "server",
+    await ws.send_text(json.dumps({"type": "hello", "llm": llm.model,
+                                   "tts": tts.model, "mode": "server",
                                    "live": live_on},
                                   ensure_ascii=False))
 

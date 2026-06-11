@@ -2,3 +2,4 @@ fastapi
 uvicorn[standard]
 httpx
 openai>=1.40
+websockets>=14
