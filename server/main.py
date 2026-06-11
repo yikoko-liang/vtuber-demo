@@ -665,4 +665,4 @@ async def startup():
     asyncio.create_task(check_providers())   # 启动即预热健康检查缓存
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
