@@ -1,0 +1,307 @@
+"""记忆图谱:三层存储(图/原文/向量) + GraphRAG 读写链路
+- 图层: SQLite nodes/edges  原文层: dialogues  向量层: nodes.embedding(JSON)
+- 写链路: 会话缓冲N轮 → LLM抽取(JSON) → 实体别名对齐 → 事件去重合并 → 落库+回调推送
+- 读链路: 向量召回 + 实体/关键词召回 + 图1-hop扩展 → 融合打分 → 分层组装注入prompt
+"""
+import asyncio
+import json
+import math
+import sqlite3
+import time
+import uuid
+from datetime import datetime
+
+from providers import cosine
+
+HALF_LIFE_DAYS = 14
+MERGE_TH = 0.62          # text-embedding-v4 余弦,事件去重阈值
+TOP_K = 4
+BUFFER_ROUNDS = 4
+
+EXTRACT_SYSTEM = """你是直播记忆整理员。从主播与观众的对话中抽取"值得长期记住"的事件。
+标准:涉及具体人物(观众昵称)、约定、喜好、重要事实、名场面。纯寒暄/刷屏/无信息量则跳过。
+输出 JSON:
+{"skip": false, "events": [{"title": "≤12字", "summary": "≤40字,须包含关键实体名",
+  "type": "event|promise|preference|fan", "importance": 0.0到1.0,
+  "entities": ["人名或话题"], "dialogue_idx": [对话序号]}]}
+约定(promise)和观众个人信息 importance 不低于 0.7。无可记内容输出 {"skip": true, "events": []}。只输出 JSON。"""
+
+
+def now_iso():
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def short_t():
+    return datetime.now().strftime("%m-%d %H:%M")
+
+
+SEED_NODES = [
+    ("root", "root", "RingRing", "主播本体节点,所有记忆由此展开。", 1.0),
+    ("e_yefeng", "fan", '老粉"夜风"', "连续30天打卡的老粉夜风,喜欢点歌,生日是7月2日。", 0.85),
+    ("e_horror", "promise", "约定:周五恐怖游戏回", "答应观众本周五一起玩恐怖游戏,害怕也不许笑她。", 0.8),
+    ("e_food", "preference", "喜好:草莓大福", "最爱草莓大福和奶茶,吃不来香菜;兔兔包包是直播搭档。", 0.6),
+    ("e_song", "event", "5月歌回忘词", "5月20日歌回忘词现场编词,粉丝玩梗'限定即兴版'。", 0.55),
+]
+SEED_EDGES = [
+    ("root", "e_yefeng", "老粉"), ("root", "e_horror", "约定"),
+    ("root", "e_food", "设定"), ("root", "e_song", "名场面"),
+    ("e_yefeng", "e_song", "在场"),
+]
+SEED_DIALOGUES = {
+    "e_yefeng": [
+        ("06-02 20:14", "夜风", "RingRing还记得我吗", "[开心]当然记得,30天全勤的夜风,小本本第一页就是你~"),
+        ("06-05 21:03", "夜风", "我生日快到了", "[开心]7月2号对吧,记下啦,到时候给你唱生日歌~"),
+    ],
+    "e_horror": [("06-08 21:40", "弹幕", "什么时候玩恐怖游戏", "[惊讶]呜,那就周五,我怕的时候你们不许笑~")],
+    "e_food": [
+        ("05-28 19:22", "弹幕", "RingRing喜欢吃什么", "[开心]草莓大福,粉粉软软的,要是你也在就分你一半~"),
+        ("05-30 20:10", "弹幕", "吃香菜吗", "[委屈]呜,不要提香菜啦,我真的吃不来嘛…"),
+    ],
+    "e_song": [("05-20 21:55", "弹幕", "刚刚是不是忘词了", "[害羞]那叫限定即兴版,只有在场的人听得到哦~")],
+}
+SEED_ALIASES = {"夜风": "e_yefeng", "榜一": "e_yefeng", "草莓大福": "e_food", "香菜": "e_food",
+                "恐怖游戏": "e_horror", "歌回": "e_song", "忘词": "e_song"}
+
+
+class MemoryStore:
+    def __init__(self, db_path: str, llm, embedder, on_event=None):
+        self.llm = llm
+        self.embedder = embedder
+        self.on_event = on_event          # async callback(payload) -> 推送给前端
+        self.buffer = []                  # [{user,msg,reply,t}]
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self._lock = asyncio.Lock()
+        self._init_db()
+
+    # ---------- 建库 / 种子 ----------
+    def _init_db(self):
+        c = self.conn
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS nodes(
+          id TEXT PRIMARY KEY, type TEXT, title TEXT, summary TEXT,
+          importance REAL DEFAULT 0.5, status TEXT DEFAULT 'active',
+          created_at TEXT, updated_at TEXT, access_count INTEGER DEFAULT 0,
+          embedding TEXT);
+        CREATE TABLE IF NOT EXISTS edges(
+          src TEXT, dst TEXT, relation TEXT, weight REAL DEFAULT 1.0,
+          PRIMARY KEY(src,dst,relation));
+        CREATE TABLE IF NOT EXISTS dialogues(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT, ts TEXT,
+          user TEXT, ask TEXT, answer TEXT);
+        CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, node_id TEXT);
+        """)
+        if not c.execute("SELECT 1 FROM nodes LIMIT 1").fetchone():
+            t = now_iso()
+            for nid, typ, title, summary, imp in SEED_NODES:
+                c.execute("INSERT INTO nodes(id,type,title,summary,importance,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                          (nid, typ, title, summary, imp, t, t))
+            for s, d, rel in SEED_EDGES:
+                c.execute("INSERT INTO edges(src,dst,relation) VALUES(?,?,?)", (s, d, rel))
+            for eid, ds in SEED_DIALOGUES.items():
+                for ts, user, ask, ans in ds:
+                    c.execute("INSERT INTO dialogues(event_id,ts,user,ask,answer) VALUES(?,?,?,?,?)",
+                              (eid, ts, user, ask, ans))
+            for a, nid in SEED_ALIASES.items():
+                c.execute("INSERT INTO aliases(alias,node_id) VALUES(?,?)", (a, nid))
+            c.commit()
+
+    async def ensure_embeddings(self):
+        """启动时为缺向量的节点补 embedding(网络失败则跳过,检索降级关键词)。"""
+        rows = self.conn.execute("SELECT id,title,summary FROM nodes WHERE embedding IS NULL AND id!='root'").fetchall()
+        if not rows:
+            return
+        vecs = await self.embedder.embed([f"{r['title']}:{r['summary']}" for r in rows])
+        if not vecs:
+            return
+        for r, v in zip(rows, vecs):
+            self.conn.execute("UPDATE nodes SET embedding=? WHERE id=?", (json.dumps(v), r["id"]))
+        self.conn.commit()
+
+    # ---------- 对外查询(可视化 API) ----------
+    def graph_json(self):
+        nodes = []
+        for r in self.conn.execute("SELECT * FROM nodes WHERE status='active'"):
+            ds = [{"t": d["ts"], "q": f"{d['user']}:{d['ask']}", "a": d["answer"]}
+                  for d in self.conn.execute(
+                      "SELECT * FROM dialogues WHERE event_id=? ORDER BY id DESC LIMIT 20", (r["id"],))][::-1]
+            nodes.append({"id": r["id"], "type": r["type"], "title": r["title"],
+                          "summary": r["summary"], "importance": r["importance"],
+                          "dialogues": ds})
+        links = [{"a": e["src"], "b": e["dst"], "label": e["relation"]}
+                 for e in self.conn.execute("SELECT * FROM edges")]
+        return {"nodes": nodes, "links": links}
+
+    # ---------- 读链路 ----------
+    async def retrieve(self, query: str, timeout=1.2) -> str:
+        try:
+            return await asyncio.wait_for(self._retrieve(query), timeout)
+        except Exception:
+            return ""   # 超时/出错降级:空记忆继续生成,不卡播
+
+    async def _retrieve(self, query: str) -> str:
+        rows = self.conn.execute(
+            "SELECT * FROM nodes WHERE status='active' AND id!='root'").fetchall()
+        if not rows:
+            return ""
+        # A. 向量召回
+        sims = {}
+        qv = None
+        vecs = await self.embedder.embed([query])
+        if vecs:
+            qv = vecs[0]
+            for r in rows:
+                if r["embedding"]:
+                    sims[r["id"]] = cosine(qv, json.loads(r["embedding"]))
+        # B. 实体/关键词召回(别名表 + 标题包含,精确零延迟)
+        seeds = set()
+        for a in self.conn.execute("SELECT * FROM aliases"):
+            if a["alias"] in query:
+                seeds.add(a["node_id"])
+        for r in rows:
+            if any(k and k in query for k in [r["title"][:4], r["title"][-4:]]):
+                seeds.add(r["id"])
+        for nid in seeds:
+            sims[nid] = max(sims.get(nid, 0), 1.0)
+        # C. 图 1-hop 扩展
+        hop = {}
+        if seeds or sims:
+            top_seed = set(list(seeds) + [k for k, _ in sorted(sims.items(), key=lambda x: -x[1])[:3]])
+            for e in self.conn.execute("SELECT * FROM edges"):
+                for s, d in ((e["src"], e["dst"]), (e["dst"], e["src"])):
+                    if s in top_seed and d != "root" and d not in top_seed:
+                        hop[d] = max(hop.get(d, 0), e["weight"])
+        # 融合打分
+        now = time.time()
+        scored = []
+        for r in rows:
+            sim = sims.get(r["id"], 0.0)
+            gb = 1.0 if r["id"] in seeds else (0.5 if r["id"] in hop else 0.0)
+            if sim < 0.30 and gb == 0:
+                continue
+            try:
+                age_days = (now - datetime.fromisoformat(r["updated_at"]).timestamp()) / 86400
+            except Exception:
+                age_days = 0
+            fresh = 1.0 if (r["type"] == "promise" and r["status"] == "active") \
+                else math.exp(-age_days / HALF_LIFE_DAYS)
+            score = 0.5 * sim + 0.2 * r["importance"] + 0.2 * fresh + 0.1 * gb
+            scored.append((score, sim, r))
+        scored.sort(key=lambda x: -x[0])
+        top = scored[:TOP_K]
+        if not top:
+            return ""
+        # 命中强化
+        for _, _, r in top:
+            self.conn.execute(
+                "UPDATE nodes SET access_count=access_count+1, importance=MIN(1.0,importance+0.02) WHERE id=?",
+                (r["id"],))
+        self.conn.commit()
+        # 分层组装:摘要必带;top-1 相似度够高时附 2 条原话
+        lines = ["【你记得的相关事情】"]
+        for _, _, r in top:
+            mark = " ⚠未兑现的约定" if r["type"] == "promise" and r["status"] == "active" else ""
+            lines.append(f"- {r['summary']}{mark}")
+        best_score, best_sim, best = top[0]
+        if best_sim >= 0.45:
+            ds = self.conn.execute(
+                "SELECT * FROM dialogues WHERE event_id=? ORDER BY id DESC LIMIT 2", (best["id"],)).fetchall()
+            if ds:
+                lines.append("【相关原话】" + " / ".join(
+                    f"{d['user']}:{d['ask']} → 你:{d['answer']}" for d in reversed(ds)))
+        lines.append("要求:回复时自然体现记忆,像记得老朋友的事;不要生硬复述。")
+        return "\n".join(lines)
+
+    # ---------- 写链路 ----------
+    def add_round(self, user: str, msg: str, reply: str):
+        self.buffer.append({"user": user, "msg": msg, "reply": reply, "t": short_t()})
+
+    async def maybe_flush(self):
+        if len(self.buffer) < BUFFER_ROUNDS:
+            return
+        batch, self.buffer = self.buffer[:], []
+        asyncio.create_task(self._ingest(batch))
+
+    async def _ingest(self, batch):
+        async with self._lock:
+            try:
+                await self._ingest_inner(batch)
+            except Exception as e:
+                print("[memory] ingest error:", e)
+
+    async def _ingest_inner(self, batch):
+        transcript = "\n".join(
+            f"{i+1}. {b['user']}: {b['msg']}\n   主播: {b['reply']}" for i, b in enumerate(batch))
+        aliases = [a["alias"] for a in self.conn.execute("SELECT alias FROM aliases")]
+        result = await self.llm.complete_json(
+            EXTRACT_SYSTEM,
+            f"已知实体别名表: {aliases}\n\n对话记录:\n{transcript}")
+        if result.get("skip") or not result.get("events"):
+            return
+        for ev in result["events"][:3]:
+            await self._upsert_event(ev, batch)
+
+    async def _upsert_event(self, ev, batch):
+        title = str(ev.get("title", ""))[:20]
+        summary = str(ev.get("summary", ""))[:80]
+        etype = ev.get("type", "event")
+        if etype not in ("event", "promise", "preference", "fan"):
+            etype = "event"
+        imp = min(1.0, max(0.0, float(ev.get("importance", 0.5))))
+        if not title or not summary:
+            return
+        vec = None
+        vecs = await self.embedder.embed([f"{title}:{summary}"])
+        if vecs:
+            vec = vecs[0]
+        # 去重合并:与已有事件向量相似则合并
+        target_id = None
+        if vec:
+            for r in self.conn.execute("SELECT id,embedding FROM nodes WHERE status='active' AND id!='root'"):
+                if r["embedding"] and cosine(vec, json.loads(r["embedding"])) >= MERGE_TH:
+                    target_id = r["id"]
+                    break
+        t = now_iso()
+        if target_id:
+            self.conn.execute(
+                "UPDATE nodes SET importance=MIN(1.0,MAX(importance,?)+0.05), updated_at=? WHERE id=?",
+                (imp, t, target_id))
+            nid, is_new = target_id, False
+        else:
+            nid, is_new = "evt_" + uuid.uuid4().hex[:8], True
+            self.conn.execute(
+                "INSERT INTO nodes(id,type,title,summary,importance,created_at,updated_at,embedding) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (nid, etype, title, summary, imp, t, t, json.dumps(vec) if vec else None))
+            self.conn.execute(
+                "INSERT OR IGNORE INTO edges(src,dst,relation) VALUES('root',?,?)",
+                (nid, {"promise": "约定", "preference": "设定", "fan": "老粉"}.get(etype, "事件")))
+        # 挂原文对话
+        idxs = ev.get("dialogue_idx") or list(range(1, len(batch) + 1))
+        for i in idxs:
+            if 1 <= int(i) <= len(batch):
+                b = batch[int(i) - 1]
+                self.conn.execute(
+                    "INSERT INTO dialogues(event_id,ts,user,ask,answer) VALUES(?,?,?,?,?)",
+                    (nid, b["t"], b["user"], b["msg"], b["reply"]))
+        # 实体对齐:别名表维护 + 连边
+        for ent in (ev.get("entities") or [])[:4]:
+            ent = str(ent).strip()
+            if not ent or ent in ("主播", "RingRing", "你"):
+                continue
+            row = self.conn.execute("SELECT node_id FROM aliases WHERE alias=?", (ent,)).fetchone()
+            if row and row["node_id"] != nid:
+                cur = self.conn.execute(
+                    "SELECT weight FROM edges WHERE src=? AND dst=?", (row["node_id"], nid)).fetchone()
+                if cur:
+                    self.conn.execute("UPDATE edges SET weight=weight+1 WHERE src=? AND dst=?",
+                                      (row["node_id"], nid))
+                else:
+                    self.conn.execute("INSERT OR IGNORE INTO edges(src,dst,relation) VALUES(?,?,'提及')",
+                                      (row["node_id"], nid))
+            else:
+                self.conn.execute("INSERT OR IGNORE INTO aliases(alias,node_id) VALUES(?,?)", (ent, nid))
+        self.conn.commit()
+        if self.on_event:
+            await self.on_event({"type": "memory_event", "new": is_new, "node_id": nid,
+                                 "graph": self.graph_json()})

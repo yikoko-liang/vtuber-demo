@@ -1,0 +1,4 @@
+把 nero-same(或任意 Live2D 模型)的整个文件夹放到这个目录下,
+需包含 *.model3.json(Cubism 3/4)或 *.model.json(Cubism 2)入口文件,
+以及配套的 moc/贴图/动作文件。放好后双击「重启RingRing.command」即可自动加载。
+没放模型时,页面会自动使用 Live2D 官方免费公模 Haru。

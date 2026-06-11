@@ -1,0 +1,1091 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>ringring · AI 虚拟主播</title>
+<style>
+  /* ─────────────────────────────────────────────
+     设计语言:取色自 ringring 立绘
+     薰衣草紫 × 暖白 × 黑色缎带点缀,全部色值带紫调
+     (遵循 impeccable:无纯黑纯白、无侧边色条、
+      ease-out 缓动、克制用卡片)
+  ───────────────────────────────────────────── */
+  :root{
+    --bg:        oklch(97.5% 0.010 300);   /* 暖白,微紫 */
+    --bg-deep:   oklch(94.5% 0.020 300);   /* 舞台底 */
+    --surface:   oklch(99% 0.005 300);     /* 面板 */
+    --wash:      oklch(95.5% 0.022 298);   /* 浅紫衬底 */
+    --line:      oklch(90% 0.025 298);
+    --ink:       oklch(30% 0.035 300);     /* 墨色(紫调黑) */
+    --ink-soft:  oklch(52% 0.030 300);
+    --lav:       oklch(67% 0.110 295);     /* 主紫 */
+    --lav-deep:  oklch(55% 0.130 295);
+    --lav-soft:  oklch(85% 0.055 295);
+    --ribbon:    oklch(26% 0.020 300);     /* 缎带黑 */
+    --blush:     oklch(80% 0.080 350);     /* 腮红粉 */
+    --blush-deep:oklch(66% 0.130 355);
+    --cream:     oklch(80% 0.060 75);      /* 暖奶油(手动弹幕) */
+    --ease: cubic-bezier(.22,1,.36,1);     /* ease-out-quint */
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--bg);color:var(--ink);font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+
+  /* ── 顶部 ── */
+  header{display:flex;align-items:baseline;gap:36px;padding:0 28px;height:60px;background:var(--surface);border-bottom:1px solid var(--line);flex-shrink:0;align-items:center}
+  .wordmark{font-size:19px;font-weight:700;letter-spacing:.04em;color:var(--lav-deep)}
+  .wordmark small{font-size:11px;font-weight:400;color:var(--ink-soft);margin-left:8px;letter-spacing:.1em}
+  nav{display:flex;gap:2px}
+  nav button{background:none;border:none;color:var(--ink-soft);font-size:14px;padding:9px 18px;border-radius:99px;cursor:pointer;transition:all .35s var(--ease);font-family:inherit}
+  nav button.active{background:var(--lav);color:oklch(99% 0.005 300);font-weight:600}
+  nav button:hover:not(.active){background:var(--wash);color:var(--ink)}
+  .status-chip{margin-left:auto;font-size:12px;color:var(--ink-soft);display:flex;gap:18px}
+  .chip b{color:var(--lav-deep);font-weight:600}
+
+  .page{flex:1;display:none;overflow:hidden}
+  .page.active{display:flex}
+
+  /* ── 直播间 ── */
+  .stage{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;background:
+    radial-gradient(ellipse 70% 55% at 50% 42%, oklch(93% 0.035 296) 0%, transparent 70%),
+    var(--bg-deep);
+    overflow:hidden}
+  .stage::before{content:"";position:absolute;inset:0;background-image:
+    radial-gradient(circle 2px at 18% 30%, var(--lav-soft) 50%, transparent 51%),
+    radial-gradient(circle 1.5px at 82% 22%, var(--blush) 50%, transparent 51%),
+    radial-gradient(circle 2px at 70% 64%, var(--lav-soft) 50%, transparent 51%),
+    radial-gradient(circle 1.5px at 28% 70%, var(--lav-soft) 50%, transparent 51%),
+    radial-gradient(circle 2px at 90% 48%, var(--blush) 50%, transparent 51%),
+    radial-gradient(circle 1.5px at 10% 52%, var(--blush) 50%, transparent 51%);
+    opacity:.7}
+  .live-meta{position:absolute;top:18px;left:24px;display:flex;gap:14px;align-items:center;font-size:12px;color:var(--ink-soft);background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:6px 16px;z-index:5}
+  .live-dot{width:7px;height:7px;border-radius:50%;background:var(--blush-deep);animation:breath 2s var(--ease) infinite}
+  .live-dot.off{background:oklch(70% 0.02 300);animation:none}
+  @keyframes breath{50%{opacity:.35}}
+  .live-btn{border:none;border-radius:99px;padding:5px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;background:var(--lav);color:oklch(99% 0.005 300);transition:background .3s var(--ease)}
+  .live-btn:hover{background:var(--lav-deep)}
+  .live-btn.pause{background:oklch(93% 0.04 350);color:var(--blush-deep)}
+
+  .avatar-zone{position:relative;display:flex;flex-direction:column;align-items:center;flex:1;justify-content:flex-end;width:100%}
+  .avatar-glow{position:absolute;bottom:6%;left:50%;transform:translateX(-50%);width:380px;height:380px;border-radius:50%;background:radial-gradient(circle, oklch(88% 0.07 295 / .0) 30%, transparent 70%);transition:all .6s var(--ease);pointer-events:none}
+  .speaking .avatar-glow{background:radial-gradient(circle, oklch(88% 0.07 295 / .55) 0%, transparent 65%)}
+  #avatarImg{height:86%;max-height:640px;object-fit:contain;filter:drop-shadow(0 18px 30px oklch(60% 0.08 295 / .25));animation:idleFloat 4.5s var(--ease) infinite alternate;transform-origin:bottom center;position:relative;z-index:1}
+  @keyframes idleFloat{from{transform:translateY(0) scale(1)}to{transform:translateY(-7px) scale(1.004)}}
+  .speaking #avatarImg{animation:talkBob .55s var(--ease) infinite alternate}
+  @keyframes talkBob{from{transform:translateY(0)}to{transform:translateY(-5px)}}
+  .avatar-missing{height:70%;max-height:520px;aspect-ratio:2/3;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;border:1.5px dashed var(--lav);border-radius:24px;background:var(--wash);color:var(--ink-soft);font-size:13px;line-height:2;text-align:center;padding:0 30px;z-index:1}
+  .avatar-missing .big{font-size:44px}
+  #l2dHolder{position:absolute;inset:0;z-index:1}
+  #l2dHolder canvas{width:100%;height:100%;display:block}
+
+  .notes{position:absolute;inset:0;pointer-events:none;z-index:2}
+  .note{position:absolute;bottom:38%;font-size:18px;color:var(--lav);opacity:0;animation:noteUp 1.6s var(--ease) forwards}
+  @keyframes noteUp{10%{opacity:.9}100%{transform:translateY(-90px) rotate(14deg);opacity:0}}
+
+  .name-row{position:absolute;top:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;z-index:3}
+  .vname{font-size:17px;font-weight:700;letter-spacing:.06em;color:var(--ink)}
+  .vstate{font-size:11.5px;padding:4px 14px;border-radius:99px;background:var(--surface);border:1px solid var(--line);color:var(--ink-soft);transition:all .35s var(--ease)}
+  .vstate.thinking{border-color:var(--cream);color:oklch(55% 0.10 75)}
+  .vstate.speaking{border-color:var(--lav);color:var(--lav-deep);background:var(--wash)}
+  .rtarget{border-color:var(--blush);color:var(--blush-deep);background:oklch(96% 0.025 350);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* ── 正在回复小黑板 ── */
+  .board{position:absolute;left:24px;top:74px;width:262px;max-height:54%;display:flex;flex-direction:column;
+    background:oklch(36% 0.04 300);border:2px solid oklch(30% 0.03 300);border-radius:14px;
+    box-shadow:0 12px 26px oklch(40% 0.06 300/.35), inset 0 0 0 1.5px oklch(46% 0.04 300);
+    transform:rotate(-1.2deg) translateY(6px);opacity:0;transition:all .45s var(--ease);pointer-events:none;z-index:4}
+  .board.show{opacity:1;transform:rotate(-1.2deg) translateY(0);pointer-events:auto}
+  .board::before{content:"📌";position:absolute;top:-13px;left:50%;transform:translateX(-50%) rotate(8deg);font-size:20px}
+  .board-head{padding:13px 16px 9px;font-size:12px;letter-spacing:.1em;color:oklch(88% 0.03 295);font-weight:600;
+    border-bottom:1px dashed oklch(50% 0.04 300);display:flex;align-items:center;gap:8px}
+  .board-head .bmode{font-size:10.5px;letter-spacing:0;padding:2px 9px;border-radius:99px;background:oklch(46% 0.06 300);color:oklch(92% 0.03 295);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .board-head .bmode.topic{background:oklch(50% 0.09 350);}
+  .board-list{overflow-y:auto;padding:8px 14px 12px;display:flex;flex-direction:column;gap:7px}
+  .board-list::-webkit-scrollbar{width:3px}
+  .board-list::-webkit-scrollbar-thumb{background:oklch(50% 0.04 300);border-radius:3px}
+  .bitem{font-size:12.5px;line-height:1.5;color:oklch(93% 0.015 295);font-family:"Comic Sans MS","PingFang SC",sans-serif}
+  .bitem .bu{color:oklch(78% 0.07 350);margin-right:6px;font-weight:600}
+
+  .subtitle{position:absolute;bottom:34px;left:50%;transform:translateX(-50%) translateY(8px);max-width:74%;min-width:280px;background:var(--surface);border:1.5px solid var(--lav-soft);border-radius:18px;padding:16px 22px;font-size:15px;line-height:1.8;opacity:0;transition:all .45s var(--ease);z-index:3;box-shadow:0 10px 28px oklch(60% 0.08 295 / .18);pointer-events:none}
+  .subtitle.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .subtitle::after{content:"";position:absolute;top:-7px;left:50%;width:12px;height:12px;background:var(--surface);border-left:1.5px solid var(--lav-soft);border-top:1.5px solid var(--lav-soft);transform:translateX(-50%) rotate(45deg)}
+  .subtitle .who{font-size:11px;color:var(--lav-deep);letter-spacing:.12em;margin-bottom:5px;font-weight:600}
+  .emo-tag{display:inline-block;font-size:11px;color:var(--blush-deep);background:oklch(93% 0.04 350);border-radius:6px;padding:1px 8px;margin-right:8px;vertical-align:1px}
+
+  /* ── 弹幕区 ── */
+  .danmaku-panel{width:340px;background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;flex-shrink:0}
+  .danmaku-panel h3{font-size:12px;letter-spacing:.18em;color:var(--ink-soft);font-weight:600;padding:16px 20px 12px;display:flex;justify-content:space-between;align-items:center}
+  .bot-toggle{font-size:11px;letter-spacing:0;color:var(--ink-soft);cursor:pointer;user-select:none;font-weight:400}
+  .bot-toggle input{vertical-align:-2px;margin-right:4px;accent-color:var(--lav)}
+  #dmList{flex:1;overflow-y:auto;padding:4px 18px 12px;display:flex;flex-direction:column;gap:9px}
+  #dmList::-webkit-scrollbar{width:4px}
+  #dmList::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+  .dm{font-size:13px;line-height:1.55;animation:dmIn .4s var(--ease)}
+  @keyframes dmIn{from{opacity:0;transform:translateY(10px)}}
+  .dm .u{color:var(--ink-soft);margin-right:6px}
+  .dm.manual .u{color:oklch(55% 0.10 75);font-weight:600}
+  .dm.reply{background:var(--wash);border-radius:14px;padding:10px 14px}
+  .dm.reply .u{color:var(--lav-deep);font-weight:600}
+  .tb{display:inline-block;font-size:10px;border-radius:5px;padding:0 5px;margin-right:5px;vertical-align:1px;font-weight:600}
+  .tb-top1{background:oklch(88% 0.09 85);color:oklch(42% 0.10 70)}
+  .tb-topn{background:oklch(90% 0.05 250);color:oklch(45% 0.08 260)}
+  .tb-iron{background:oklch(92% 0.04 295);color:var(--lav-deep)}
+  .tb-new{background:oklch(93% 0.03 160);color:oklch(45% 0.07 160)}
+  .dm.ev-enter{color:oklch(62% 0.02 300);font-size:12px}
+  .dm.ev-follow{background:oklch(96% 0.025 350);border-radius:10px;padding:7px 11px}
+  .dm.ev-gift{background:oklch(95% 0.05 85);border-radius:10px;padding:8px 12px;font-weight:600;color:oklch(40% 0.08 70)}
+  .dm-tools{display:flex;gap:8px;padding:10px 16px 0}
+  .dm-tools select{flex:1;background:var(--bg);border:1.5px solid var(--line);border-radius:9px;padding:6px 8px;color:var(--ink);font-size:12px;outline:none;font-family:inherit}
+  .dm-tools select:focus{border-color:var(--lav)}
+  .dm-input{display:flex;gap:8px;padding:10px 16px 16px}
+  .dm-input input{flex:1;background:var(--bg);border:1.5px solid var(--line);border-radius:99px;padding:10px 16px;color:var(--ink);font-size:13px;outline:none;transition:border-color .3s var(--ease);font-family:inherit}
+  .dm-input input:focus{border-color:var(--lav)}
+  .dm-input input::placeholder{color:oklch(70% 0.02 300)}
+  .dm-input button{background:var(--lav);border:none;border-radius:99px;color:oklch(99% 0.005 300);padding:0 20px;cursor:pointer;font-size:13px;font-weight:600;transition:background .3s var(--ease);font-family:inherit}
+  .dm-input button:hover{background:var(--lav-deep)}
+
+  /* ── 记忆图谱 ── */
+  #page-memory{position:relative}
+  #graphCanvas{flex:1;display:block;cursor:grab;background:
+    radial-gradient(ellipse 60% 50% at 45% 45%, oklch(95.5% 0.02 296) 0%, transparent 75%), var(--bg)}
+  .mem-side{width:360px;background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;flex-shrink:0}
+  .mem-side .head{padding:20px 22px 14px}
+  .mem-side .head h3{font-size:16px;font-weight:700}
+  .mem-side .head .tags{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
+  .tag{font-size:11px;padding:3px 12px;border-radius:99px;background:var(--wash);color:var(--ink-soft)}
+  .mem-side .summary{padding:0 22px 16px;font-size:13px;color:var(--ink-soft);line-height:1.8;border-bottom:1px solid var(--line)}
+  .mem-side .convs{flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px}
+  .conv{background:var(--wash);border-radius:14px;padding:11px 14px;font-size:12.5px;line-height:1.65}
+  .conv .t{color:oklch(65% 0.02 300);font-size:11px;margin-bottom:4px}
+  .conv .q{color:oklch(50% 0.09 75)}
+  .conv .a{color:var(--lav-deep)}
+  .mem-legend{position:absolute;left:20px;top:18px;font-size:12px;color:var(--ink-soft);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 16px;line-height:2.1}
+  .lg{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:-.5px}
+  .mem-empty{padding:44px 20px;text-align:center;color:oklch(68% 0.02 300);font-size:13px;line-height:2}
+
+  /* ── 设置 ── */
+  #page-settings{justify-content:center;overflow-y:auto}
+  .settings-wrap{width:640px;padding:38px 0 80px}
+  .sec{padding:26px 4px 30px;border-bottom:1px solid var(--line)}
+  .sec:first-child{padding-top:10px}
+  .sec h3{font-size:16px;font-weight:700;margin-bottom:2px}
+  .sec h3 .badge-mock{font-size:10px;color:oklch(55% 0.10 75);background:oklch(94% 0.04 75);border-radius:5px;padding:2px 7px;margin-left:10px;vertical-align:2px;font-weight:400}
+  .sec .desc{font-size:12.5px;color:var(--ink-soft);margin-bottom:20px}
+  .frow{display:flex;gap:16px;margin-bottom:13px;align-items:center}
+  .frow label{width:90px;font-size:13px;color:var(--ink-soft);flex-shrink:0}
+  .frow select,.frow input[type=text],.frow input[type=password]{flex:1;background:var(--surface);border:1.5px solid var(--line);border-radius:10px;padding:10px 14px;color:var(--ink);font-size:13px;outline:none;font-family:inherit;transition:border-color .3s var(--ease)}
+  .frow select:focus,.frow input:focus{border-color:var(--lav)}
+  .frow textarea{flex:1;background:var(--surface);border:1.5px solid var(--line);border-radius:10px;padding:11px 14px;color:var(--ink);font-size:13px;outline:none;resize:vertical;min-height:92px;line-height:1.7;font-family:inherit}
+  .frow input[type=range]{flex:1;accent-color:var(--lav)}
+  .rv{font-size:12px;color:var(--ink-soft);width:44px;text-align:right}
+  .hint{font-size:12px;color:var(--ink-soft);background:var(--wash);border-radius:10px;padding:9px 14px;margin-top:8px;line-height:1.7}
+  .hint.ok{color:oklch(48% 0.10 160)}
+  .save-btn{margin-top:28px;background:var(--lav);color:oklch(99% 0.005 300);border:none;border-radius:99px;padding:13px 40px;font-size:14px;font-weight:600;cursor:pointer;transition:background .3s var(--ease);font-family:inherit}
+  .save-btn:hover{background:var(--lav-deep)}
+  .toast{position:fixed;bottom:34px;left:50%;transform:translateX(-50%) translateY(10px);background:var(--ink);color:var(--bg);padding:11px 26px;border-radius:99px;font-size:13px;opacity:0;transition:all .4s var(--ease);pointer-events:none}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  /* ── Debug 调用监控面板 ── */
+  .dbg-btn{border:1px solid var(--line);background:var(--surface);color:var(--ink-soft);border-radius:99px;padding:5px 12px;font-size:12px;cursor:pointer;font-family:inherit;margin-left:14px}
+  .dbg-btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  #dbgPanel{position:fixed;left:0;right:0;bottom:0;height:216px;background:oklch(22% 0.02 300);border-top:1px solid oklch(36% 0.03 300);display:none;flex-direction:column;z-index:60;font:11px/1.7 "SF Mono",Menlo,Consolas,monospace;color:oklch(82% 0.015 300)}
+  #dbgPanel.show{display:flex}
+  #dbgResize{height:7px;cursor:ns-resize;flex-shrink:0;position:relative}
+  #dbgResize::after{content:"";position:absolute;left:50%;top:2px;transform:translateX(-50%);width:46px;height:3px;border-radius:3px;background:oklch(42% 0.03 300)}
+  #dbgResize:hover::after{background:oklch(60% 0.08 295)}
+  #dbgHead{display:flex;align-items:center;gap:16px;padding:7px 16px;border-bottom:1px solid oklch(32% 0.025 300);font-size:11px;color:oklch(65% 0.02 300)}
+  #dbgHead b{color:oklch(85% 0.05 295);font-weight:600}
+  #dbgStat{margin-left:auto}
+  #dbgClear{background:none;border:1px solid oklch(40% 0.03 300);color:oklch(65% 0.02 300);border-radius:6px;padding:1px 10px;cursor:pointer;font:inherit}
+  #dbgLog{flex:1;overflow-y:auto;padding:6px 16px}
+  #dbgLog::-webkit-scrollbar{width:5px}
+  #dbgLog::-webkit-scrollbar-thumb{background:oklch(38% 0.03 300);border-radius:4px}
+  .dl{white-space:nowrap}
+  .dl .dt{color:oklch(52% 0.02 300);margin-right:8px}
+  .dl .dtag{display:inline-block;min-width:64px;margin-right:8px;font-weight:600}
+  .dl .dms{color:oklch(70% 0.10 75);margin-left:8px}
+  .dl.err .dtag,.dl.err{color:oklch(70% 0.16 25)}
+  .tag-llm{color:oklch(75% 0.10 230)}
+  .tag-tts{color:oklch(78% 0.10 350)}
+  .tag-mem{color:oklch(75% 0.10 160)}
+  .tag-sched{color:oklch(70% 0.03 300)}
+  .tag-topic{color:oklch(76% 0.10 75)}
+  .tag-cli{color:oklch(75% 0.08 295)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wordmark">ringring<small>AI VTUBER DEMO</small></div>
+  <nav>
+    <button class="active" data-page="live">直播间</button>
+    <button data-page="memory">记忆图谱</button>
+    <button data-page="settings">设置</button>
+  </nav>
+  <div class="status-chip">
+    <span class="chip">LLM <b id="chipLLM">模拟</b></span>
+    <span class="chip">TTS <b id="chipTTS">浏览器内置</b></span>
+    <button class="dbg-btn" id="dbgToggle">🐞 调试</button>
+  </div>
+</header>
+
+<!-- ════════ 直播间 ════════ -->
+<div class="page active" id="page-live">
+  <div class="stage" id="stage">
+    <div class="live-meta">
+      <span class="live-dot off" id="liveDot"></span><span id="liveLabel">未开播</span>
+      <button class="live-btn" id="liveBtn">▶ 开始直播</button>
+      <span>👀 <span id="viewers">1024</span></span>
+      <span>🎀 <span id="likes">3621</span></span>
+    </div>
+    <div class="name-row">
+      <span class="vname">RingRing</span>
+      <span class="vstate" id="vstate">待机中</span>
+      <span class="vstate rtarget" id="replyTarget" style="display:none"></span>
+    </div>
+    <div class="board" id="replyBoard">
+      <div class="board-head">正在回复<span class="bmode" id="boardMode"></span></div>
+      <div class="board-list" id="boardList"></div>
+    </div>
+    <div class="avatar-zone" id="avatarWrap">
+      <div class="avatar-glow"></div>
+      <img id="avatarImg" src="ringring.jpg" alt="RingRing"
+           onerror="this.style.display='none';document.getElementById('avatarMissing').style.display='flex'">
+      <div class="avatar-missing" id="avatarMissing">
+        <div class="big">🎀</div>
+        <div>未找到立绘文件<br>请将立绘保存为本目录下的 <b>ringring.jpg</b><br>刷新页面即可显示</div>
+      </div>
+      <div class="notes" id="notes"></div>
+    </div>
+    <div class="subtitle" id="subtitle">
+      <div class="who" id="subWho">RINGRING</div>
+      <div id="subText"></div>
+    </div>
+  </div>
+
+  <div class="danmaku-panel">
+    <h3>弹幕
+      <label class="bot-toggle"><input type="checkbox" id="botSwitch" checked>弹幕机器人</label>
+    </h3>
+    <div id="dmList"></div>
+    <div class="dm-tools">
+      <select id="myTier" title="我的身份">
+        <option value="iron" selected>⚡铁粉</option>
+        <option value="top1">👑榜一</option>
+        <option value="topn">💎榜单</option>
+        <option value="new">🌱新粉</option>
+      </select>
+      <select id="myAction" title="动作">
+        <option value="danmaku" selected>💬 发弹幕</option>
+        <option value="gift:小心心x10">🎁 送小心心</option>
+        <option value="gift:火箭">🎁 送火箭</option>
+        <option value="gift:超级火箭">🎁 送超级火箭</option>
+        <option value="follow">💗 关注主播</option>
+        <option value="enter">🚪 进入直播间</option>
+      </select>
+    </div>
+    <div class="dm-input">
+      <input id="dmInput" placeholder="发条弹幕,RingRing必定回复~" maxlength="50">
+      <button id="dmSend">发送</button>
+    </div>
+  </div>
+</div>
+
+<!-- ════════ 记忆图谱 ════════ -->
+<div class="page" id="page-memory">
+  <canvas id="graphCanvas"></canvas>
+  <div class="mem-legend" id="memLegend"></div>
+  <div class="mem-side">
+    <div class="head">
+      <h3 id="memTitle">点击节点查看记忆</h3>
+      <div class="tags" id="memTags"></div>
+    </div>
+    <div class="summary" id="memSummary">每个节点是一个重点事件,节点下挂当时的对话记录。直播中产生的新对话会实时写入"今日直播"节点。</div>
+    <div class="convs" id="memConvs"><div class="mem-empty">尚未选择节点<br>🎀</div></div>
+  </div>
+</div>
+
+<!-- ════════ 设置 ════════ -->
+<div class="page" id="page-settings">
+  <div class="settings-wrap">
+
+    <div class="sec">
+      <h3>LLM 模块<span class="badge-mock">demo 阶段为模拟实现</span></h3>
+      <div class="desc">大脑驱动。已抽象为 LLMProvider 接口,接真实 API 时后端实现同名接口即可。</div>
+      <div class="frow"><label>提供商</label>
+        <select id="cfgLLM">
+          <option value="mock" selected>模拟回复(关键词匹配,无需 Key)</option>
+          <option value="claude">Claude API</option>
+          <option value="openai">OpenAI API</option>
+          <option value="deepseek">DeepSeek API</option>
+          <option value="qwen">通义千问 API</option>
+        </select>
+      </div>
+      <div class="frow"><label>API Key</label><input type="password" id="cfgLLMKey" placeholder="sk-..."></div>
+      <div class="frow"><label>模型名</label><input type="text" id="cfgLLMModel" placeholder="如 claude-sonnet-4-6 / deepseek-chat"></div>
+      <div class="frow"><label>人设 Prompt</label><textarea id="cfgPersona">你是虚拟主播 RingRing,一个甜妹 crush 人设:她是观众的心动对象,双向暧昧,青涩又真诚的心动氛围感。MBTI 是 ISFJ,温柔治愈的小甜心。软萌、温柔、善良、细心、爱笑、爱撒娇,心思敏感细腻,偶尔有小脾气但很好哄。老二次元,能自然接住观众的梗。说话软乎乎,带自然的甜系语气,但不刻意卖萌;开心时陪你甜度超标,难过时轻声安抚。回复必须口语化、1~2句、适合念出来。输出格式:[情绪]回复内容,情绪可选:开心/惊讶/委屈/害羞/平静。</textarea></div>
+      <div class="hint" id="llmHint">当前为模拟模式:用内置关键词话术库回复,用于跑通链路。切换到云端 API 后,该配置将传给后端。</div>
+    </div>
+
+    <div class="sec">
+      <h3>TTS 模块</h3>
+      <div class="desc">语音播报,逐句流式。已抽象为 TTSProvider 接口。</div>
+      <div class="frow"><label>提供商</label>
+        <select id="cfgTTS">
+          <option value="browser" selected>浏览器内置(可直接试听)</option>
+          <option value="edge">edge-tts(需后端)</option>
+          <option value="aliyun">阿里云 CosyVoice(需后端)</option>
+          <option value="volc">火山引擎(需后端)</option>
+          <option value="none">关闭语音(仅文字)</option>
+        </select>
+      </div>
+      <div class="frow"><label>语速</label><input type="range" id="cfgRate" min="0.6" max="1.6" step="0.1" value="1.05"><span class="rv" id="rateVal">1.05</span></div>
+      <div class="frow"><label>音调</label><input type="range" id="cfgPitch" min="0.6" max="1.8" step="0.1" value="1.4"><span class="rv" id="pitchVal">1.4</span></div>
+      <div class="hint ok" id="ttsHint">浏览器内置 TTS 当前可用,发弹幕即可听到声音。edge-tts 与云厂商需后端服务,接口已预留。</div>
+    </div>
+
+    <div class="sec">
+      <h3>弹幕机器人</h3>
+      <div class="frow"><label>发送间隔</label><input type="range" id="cfgBotSpeed" min="1500" max="8000" step="500" value="3500"><span class="rv" id="botSpeedVal">3.5s</span></div>
+      <div class="frow"><label>回复概率</label><input type="range" id="cfgReplyProb" min="0" max="100" step="5" value="30"><span class="rv" id="probVal">30%</span></div>
+      <div class="hint">机器人弹幕按概率回复;手动弹幕必回;疑问句优先级更高。</div>
+    </div>
+
+    <button class="save-btn" onclick="saveSettings()">保存设置</button>
+  </div>
+</div>
+
+<div class="toast" id="toast">已保存</div>
+
+<div id="dbgPanel">
+  <div id="dbgResize"></div>
+  <div id="dbgHead">
+    <b>调用监控</b>
+    <span id="dbgConn">WS: -</span>
+    <span id="dbgState">状态: idle</span>
+    <span id="dbgStat">音频缓冲: 0ms</span>
+    <button id="dbgClear">清空</button>
+  </div>
+  <div id="dbgLog"></div>
+</div>
+
+<!-- Live2D 运行时(CDN加载失败时自动回退静态立绘) -->
+<script src="https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/dylanNew/live2d/webgl/Live2D/lib/live2d.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/6.5.10/browser/pixi.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/index.min.js"></script>
+<script>
+/* ════════ 双模式:优先连后端(真实 DeepSeek+qwen3-tts),失败回退本地模拟 ════════ */
+const $ = id=>document.getElementById(id);
+const sleep = ms=>new Promise(r=>setTimeout(r,ms));
+const esc=s=>String(s).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+const nowStr = ()=>{const d=new Date();return `${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`};
+
+let serverMode=false, ws=null, liveOn=false, mockGreeted=false;
+
+function setLiveUI(on){
+  liveOn=on;
+  $('liveDot').classList.toggle('off',!on);
+  $('liveLabel').textContent=on?'直播中':'已暂停';
+  const b=$('liveBtn');
+  b.textContent=on?'⏸ 暂停':'▶ 开始直播';
+  b.classList.toggle('pause',on);
+  if(!on){
+    setState('idle');subtitleHide();hideReplyTarget();
+    try{pcm.ctx&&pcm.ctx.suspend();}catch(e){}
+  }else{
+    try{pcm.ctx&&pcm.ctx.resume();}catch(e){}
+  }
+}
+
+const config = {
+  llm:{provider:'mock',apiKey:'',model:'',persona:''},
+  tts:{provider:'browser',rate:1.05,pitch:1.4},
+  bot:{interval:3500,replyProb:0.3},
+};
+
+/* ── PCM 流式播放器(qwen3-tts 24kHz/16bit/mono base64) ── */
+class PCMPlayer{
+  constructor(){this.ctx=null;this.t=0;this.analyser=null;this.buf=null;}
+  ensure(){
+    if(!this.ctx){
+      this.ctx=new (window.AudioContext||window.webkitAudioContext)();
+      this.t=this.ctx.currentTime;
+      this.analyser=this.ctx.createAnalyser();
+      this.analyser.fftSize=512;
+      this.analyser.connect(this.ctx.destination);
+      this.buf=new Uint8Array(this.analyser.fftSize);
+    }
+    if(this.ctx.state==='suspended') this.ctx.resume();
+  }
+  push(b64,sr){
+    this.ensure();
+    const bin=atob(b64);
+    let off=bin.startsWith('RIFF')?44:0;            // 兼容带 WAV 头的块
+    const n=(bin.length-off)>>1;
+    if(n<=0) return;
+    const f=new Float32Array(n);
+    for(let i=0;i<n;i++){
+      let v=(bin.charCodeAt(off+2*i+1)<<8)|bin.charCodeAt(off+2*i);
+      if(v>=0x8000)v-=0x10000;
+      f[i]=v/32768;
+    }
+    const buf=this.ctx.createBuffer(1,n,sr||24000);
+    buf.copyToChannel(f,0);
+    const src=this.ctx.createBufferSource();
+    src.buffer=buf; src.connect(this.analyser);
+    const t0=Math.max(this.t,this.ctx.currentTime+0.06);
+    src.start(t0); this.t=t0+buf.duration;
+    return t0;
+  }
+  get drainMs(){ return this.ctx?Math.max(0,(this.t-this.ctx.currentTime)*1000):0; }
+}
+const pcm=new PCMPlayer();
+document.addEventListener('click',()=>{try{pcm.ensure()}catch(e){}},{once:true});
+
+/* ════════ Debug 面板 ════════ */
+const TAG_CLS={'LLM请求':'tag-llm','LLM首字':'tag-llm','LLM完成':'tag-llm','TTS首块':'tag-tts','TTS':'tag-tts','记忆检索':'tag-mem','记忆缓冲':'tag-mem','调度':'tag-sched','队列':'tag-sched','话题聚合':'tag-topic','弹幕生成':'tag-topic','回复完成':'tag-llm','前端':'tag-cli','错误':''};
+function dbgPush(step,detail,ms,level,t){
+  const log=$('dbgLog');
+  const div=document.createElement('div');
+  div.className='dl'+(level==='error'?' err':'');
+  div.innerHTML=`<span class="dt">${t||new Date().toTimeString().slice(0,8)}</span>`+
+    `<span class="dtag ${TAG_CLS[step]||''}">[${esc(step)}]</span>${esc(detail||'')}`+
+    (ms!=null?`<span class="dms">${ms}ms</span>`:'');
+  const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-30;
+  log.appendChild(div);
+  while(log.children.length>300)log.removeChild(log.firstChild);
+  if(stick)log.scrollTop=log.scrollHeight;
+}
+$('dbgToggle').onclick=()=>{
+  $('dbgPanel').classList.toggle('show');
+  $('dbgToggle').classList.toggle('on');
+};
+$('dbgClear').onclick=()=>{$('dbgLog').innerHTML='';};
+// 拖拽调整面板高度
+(function(){
+  let dragY=null,startH=0;
+  const panel=$('dbgPanel');
+  $('dbgResize').addEventListener('mousedown',e=>{dragY=e.clientY;startH=panel.offsetHeight;e.preventDefault();});
+  window.addEventListener('mousemove',e=>{
+    if(dragY===null)return;
+    const h=Math.min(window.innerHeight*0.85,Math.max(90,startH+(dragY-e.clientY)));
+    panel.style.height=h+'px';
+  });
+  window.addEventListener('mouseup',()=>{dragY=null;});
+})();
+setInterval(()=>{
+  $('dbgStat').textContent=`音频缓冲: ${Math.round(pcm.drainMs)}ms`;
+  $('dbgState').textContent=`状态: ${state}`;
+},500);
+
+/* ════════ Live2D 模块:本地 live2d_model/ 优先,官方公模 Haru 兜底 ════════ */
+const L2D={model:null,app:null,mouth:0};
+// Neuro 复刻项目(kimjammer/Neuro)同款:Live2D 官方公模 Hiyori(桃濑日和)
+const L2D_FALLBACK='https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Hiyori/Hiyori.model3.json';
+
+async function initLive2D(){
+  if(!(window.PIXI&&PIXI.live2d&&PIXI.live2d.Live2DModel)){console.warn('Live2D 运行时未加载,使用静态立绘');return;}
+  let src=null;
+  if(location.protocol.startsWith('http')){
+    try{const r=await fetch('/api/live2d/model');const j=await r.json();if(j.url)src=j.url;}catch(e){}
+  }
+  if(!src)src=L2D_FALLBACK;
+  try{
+    const zone=$('avatarWrap');
+    const holder=document.createElement('div');
+    holder.id='l2dHolder';
+    zone.insertBefore(holder,$('notes'));
+    const app=new PIXI.Application({backgroundAlpha:0,autoStart:true,resizeTo:holder,antialias:true});
+    holder.appendChild(app.view);
+    const model=await PIXI.live2d.Live2DModel.from(src);
+    app.stage.addChild(model);
+    model.anchor.set(0.5,0);
+    const fit=()=>{
+      const w=holder.clientWidth,h=holder.clientHeight;
+      if(!w||!h)return;
+      const s=(h/model.internalModel.height)*1.08;
+      model.scale.set(s);
+      model.x=w/2;
+      model.y=h*0.02;
+    };
+    fit();window.addEventListener('resize',()=>setTimeout(fit,100));
+    // 口型钩子:在 motionManager 更新后覆写嘴部参数,避免被待机动作回写
+    const im=model.internalModel,core=im.coreModel;
+    const setMouth=core.setParameterValueById
+      ? v=>core.setParameterValueById('ParamMouthOpenY',v)
+      : v=>core.setParamFloat('PARAM_MOUTH_OPEN_Y',v);
+    const mmUpdate=im.motionManager.update.bind(im.motionManager);
+    im.motionManager.update=(...a)=>{const r=mmUpdate(...a);try{setMouth(L2D.mouth);}catch(e){}return r;};
+    model.on('hit',()=>{try{model.motion('TapBody')||model.motion('Tap')||model.motion('tap_body');}catch(e){}});
+    L2D.model=model;L2D.app=app;
+    $('avatarImg').style.display='none';
+    $('avatarMissing').style.display='none';
+    addDanmaku('系统',src===L2D_FALLBACK?'Live2D 已加载:官方公模 Hiyori(Neuro复刻项目同款);放模型进 live2d_model 文件夹可替换':'Live2D 已加载(本地模型)');
+  }catch(e){
+    console.warn('Live2D 加载失败,使用静态立绘',e);
+    const h=$('l2dHolder');if(h)h.remove();
+  }
+}
+
+/* 口型驱动:真实音频用 AnalyserNode 取音量;模拟模式说话时随机开合 */
+(function mouthLoop(){
+  requestAnimationFrame(mouthLoop);
+  if(!L2D.model)return;
+  let v=0;
+  if(pcm.analyser&&pcm.drainMs>50){
+    pcm.analyser.getByteTimeDomainData(pcm.buf);
+    let s=0,n=0;
+    for(let i=0;i<pcm.buf.length;i+=4){const d=(pcm.buf[i]-128)/128;s+=d*d;n++;}
+    v=Math.min(1,Math.sqrt(s/n)*7);
+  }else if(state==='speaking'){
+    v=0.15+Math.random()*0.55;
+  }
+  L2D.mouth=L2D.mouth*0.65+v*0.35;
+})();
+
+/* ════════ 本地模拟 Provider(后端不在时兜底) ════════ */
+class MockLLM{
+  constructor(){
+    this.rules=[
+      {kw:['和大家打个招呼'],replies:[['开心','哈喽,我是RingRing~你来啦,我等你好久了哦~']]},
+      {kw:['名字','你是谁','叫什么'],replies:[['开心','我叫RingRing呀,你记住了的话,我会偷偷开心很久的~']]},
+      {kw:['吃','饭','宵夜','零食'],replies:[['开心','今天吃了草莓大福,要是你也在就好了,可以分你一半~'],['害羞','被你发现啦,我又偷偷吃小饼干了…就吃了一块,真的~']]},
+      {kw:['唱','歌'],replies:[['害羞','想听我唱歌吗?那…我小声唱,你要认真听哦~']]},
+      {kw:['晚安','睡','困'],replies:[['平静','困了就早点睡吧,晚安,做个有我的梦也可以哦~']]},
+      {kw:['可爱','喜欢你','爱你','老婆'],replies:[['害羞','欸…突然这么说,我脸有点热,你别看我~']]},
+      {kw:['笨','菜','垃圾','无聊'],replies:[['委屈','呜…这样说我,我会难过的,要哄我才行~']]},
+      {kw:['难过','emo','累','压力'],replies:[['平静','怎么啦…慢慢说,我在的,今天辛苦你了~']]},
+      {kw:['?','?','吗','为什么','什么'],replies:[['平静','唔…让我认真想想,你问的问题我都会好好回答的~']]},
+    ];
+    this.fallback=[['开心','收到啦~你发的每条弹幕,我都有认真看哦~'],['平静','嗯嗯,我在听呢,继续说呀~']];
+  }
+  async reply(u,message){
+    await sleep(600+Math.random()*800);
+    for(const r of this.rules) if(r.kw.some(k=>message.includes(k))){
+      const [emotion,text]=r.replies[Math.floor(Math.random()*r.replies.length)];
+      return {emotion,text};
+    }
+    const [emotion,text]=this.fallback[Math.floor(Math.random()*this.fallback.length)];
+    return {emotion,text};
+  }
+}
+const mockLLM=new MockLLM();
+function browserSpeak(text,onEnd){
+  try{
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang='zh-CN';u.rate=config.tts.rate;u.pitch=config.tts.pitch;
+    const vs=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('zh'));
+    if(vs.length)u.voice=vs.find(v=>/Ting|Mei|Xiao|female/i.test(v.name))||vs[0];
+    u.onend=()=>onEnd&&onEnd();u.onerror=()=>onEnd&&onEnd();
+    speechSynthesis.speak(u);
+  }catch(e){onEnd&&onEnd();}
+}
+
+/* ════════ 记忆图谱数据(server 模式从 API 拉取并被 memory_event 实时覆盖) ════════ */
+const TYPE_COLOR={root:'#8d7ad0',fan:'#e08fae',plan:'#87a3dd',promise:'#87a3dd',pref:'#b08bc9',preference:'#b08bc9',live:'#d8a878',event:'#d8a878'};
+const TYPE_NAME={root:'主播本体',fan:'粉丝互动',plan:'约定 / 计划',promise:'约定 / 计划',pref:'喜好 / 设定',preference:'喜好 / 设定',live:'直播事件',event:'直播事件'};
+
+let memory={
+  nodes:[
+    {id:'root',type:'root',title:'RingRing',summary:'主播本体节点,所有记忆由此展开。',dialogues:[]},
+    {id:'e5',type:'live',title:'今日直播',summary:'本场直播的实时对话记录(模拟模式)。',dialogues:[]},
+  ],
+  links:[{a:'root',b:'e5',label:'进行中'}],
+};
+
+function memorizeLocal(user,msg,replyText,emotion){
+  const node=memory.nodes.find(n=>n.id==='e5');
+  if(!node)return;
+  node.dialogues.push({t:nowStr(),q:`${user}:${msg}`,a:`[${emotion}]${replyText}`});
+  if(selectedNode&&selectedNode.id==='e5')renderMemDetail(node);
+}
+
+async function loadGraphFromServer(){
+  try{
+    const r=await fetch('/api/memory/graph');
+    const g=await r.json();
+    memory=g;
+    if(graphActive){initGraph();}
+  }catch(e){}
+}
+
+/* ════════ 直播间 UI ════════ */
+let state='idle',noteTimer=null;
+function setState(s){
+  state=s;
+  const el=$('vstate');
+  el.className='vstate '+s;
+  el.textContent={idle:'待机中',thinking:'思考中…',speaking:'说话中'}[s];
+  $('avatarWrap').classList.toggle('speaking',s==='speaking');
+  clearInterval(noteTimer);
+  if(s==='speaking'){
+    noteTimer=setInterval(()=>{
+      const n=document.createElement('div');
+      n.className='note';n.textContent=['♪','♫','🎀'][Math.floor(Math.random()*3)];
+      n.style.left=(38+Math.random()*24)+'%';
+      $('notes').appendChild(n);
+      setTimeout(()=>n.remove(),1700);
+    },450);
+  }
+}
+
+function showReplyTarget(html){const el=$('replyTarget');el.style.display='';el.innerHTML=html;}
+function hideReplyTarget(){$('replyTarget').style.display='none';$('subWho').textContent='RINGRING';hideBoard();}
+function showBoard(mode,label,items){
+  $('boardMode').className='bmode'+(mode==='topic'?' topic':'');
+  $('boardMode').textContent=label;
+  $('boardList').innerHTML=(items||[]).map(it=>
+    `<div class="bitem">${badge(it.tier)}<span class="bu">${esc(it.user)}</span>${esc(it.text)}</div>`).join('');
+  $('replyBoard').classList.add('show');
+}
+function hideBoard(){$('replyBoard').classList.remove('show');}
+
+const TIER_BADGE={top1:['👑榜一','tb-top1'],topn:['💎榜单','tb-topn'],iron:['⚡铁粉','tb-iron'],new:['🌱新粉','tb-new']};
+function badge(t){if(!t||!TIER_BADGE[t])return'';const[x,c]=TIER_BADGE[t];return `<span class="tb ${c}">${x}</span>`;}
+function addRow(html,cls=''){
+  const list=$('dmList');
+  const div=document.createElement('div');
+  div.className='dm '+cls;
+  div.innerHTML=html;
+  list.appendChild(div);
+  while(list.children.length>60)list.removeChild(list.firstChild);
+  list.scrollTop=list.scrollHeight;
+}
+function addDanmaku(user,text,cls='',tier){
+  const b=(user==='RingRing'||user==='系统')?'':badge(tier);
+  addRow(`${b}<span class="u">${esc(user)}</span>${esc(text)}`,cls);
+}
+
+setInterval(()=>{
+  $('viewers').textContent=980+Math.floor(Math.random()*120);
+  $('likes').textContent=parseInt($('likes').textContent)+Math.floor(Math.random()*5);
+},2000);
+
+/* ── 字幕 ── */
+function subtitleStart(emotion){
+  const st=$('subText');
+  st.innerHTML=`<span class="emo-tag">${esc(emotion)}</span><span id="subSpan"></span>`;
+  $('subtitle').classList.add('show');
+}
+function subtitleAppend(t){
+  const sp=$('subSpan');
+  if(sp)sp.textContent+=t;
+}
+function subtitleHide(){ $('subtitle').classList.remove('show'); }
+
+/* ════════ Server 模式:WebSocket 客户端 ════════ */
+let curReply={user:'',emotion:'平静',audioPlayed:false};
+
+function connectWS(){
+  if(!location.protocol.startsWith('http')) { startMock('file:// 打开,本地模拟模式;启动后端并访问 http://localhost:8000 体验真实链路'); return; }
+  try{ ws=new WebSocket(`ws://${location.host}/ws`); }
+  catch(e){ startMock('无法建立 WebSocket,已回退本地模拟'); return; }
+  const failTimer=setTimeout(()=>{try{ws.close()}catch(e){}},4000);
+
+  ws.onopen=()=>{ clearTimeout(failTimer); serverMode=true;
+    $('chipLLM').textContent='检查中…';
+    $('chipTTS').textContent='检查中…';
+    $('dbgConn').textContent='WS: 已连接';
+    dbgPush('前端','WebSocket 已连接');
+    addDanmaku('系统','已连接后端,正在检查 LLM / TTS 接口状态…');
+    loadGraphFromServer();
+  };
+  ws.onerror=()=>{};
+  ws.onclose=()=>{ $('dbgConn').textContent='WS: 已断开';
+    if(!serverMode) startMock('后端未启动,已回退本地模拟(cd server && python main.py)');
+    else { addDanmaku('系统','后端连接断开'); dbgPush('前端','WebSocket 断开','',  'error'); } };
+
+  ws.onmessage=ev=>{
+    let m; try{m=JSON.parse(ev.data)}catch(e){return;}
+    switch(m.type){
+      case 'debug':
+        dbgPush(m.step,m.detail,m.ms,m.level,m.t);
+        break;
+      case 'hello':
+        setLiveUI(!!m.live);
+        break;
+      case 'provider_status':{
+        const fmt=s=>s.ok?`🟢 ${s.model}`:`🔴 ${s.model}`;
+        $('chipLLM').textContent=fmt(m.llm);
+        $('chipTTS').textContent=fmt(m.tts);
+        $('llmHint').textContent = m.llm.ok
+          ? `✅ ${m.llm.model} 连接正常,首响 ${m.llm.latency_ms}ms`
+          : `❌ ${m.llm.model} 连接失败:${m.llm.error}`;
+        $('ttsHint').textContent = m.tts.ok
+          ? `✅ ${m.tts.model}(音色 ${m.tts.voice})连接正常,首块 ${m.tts.latency_ms}ms`
+          : `❌ ${m.tts.model} 连接失败:${m.tts.error}`;
+        const allOk=m.llm.ok&&m.tts.ok;
+        addDanmaku('系统', allOk
+          ? `✅ 接口检查通过:LLM ${m.llm.latency_ms}ms · TTS ${m.tts.latency_ms}ms,点 ▶ 开始直播`
+          : `⚠️ 接口异常:${!m.llm.ok?'LLM('+m.llm.error+') ':''}${!m.tts.ok?'TTS('+m.tts.error+')':''},详见设置页`);
+        break;}
+      case 'live_state':
+        setLiveUI(m.on);
+        addDanmaku('系统', m.on?'📺 直播开始!':'⏸ 直播已暂停,已停止所有模型调用');
+        break;
+      case 'danmaku':
+        addDanmaku(m.user,m.text,m.manual?'manual':'',m.tier);
+        break;
+      case 'state':
+        if(m.value==='idle'){
+          const wait=Math.max(pcm.drainMs,0)+600;
+          setTimeout(()=>{ if(state!=='thinking'){ setState('idle'); subtitleHide(); hideReplyTarget(); } },wait);
+        } else setState(m.value);
+        break;
+      case 'topic_agg':
+        addDanmaku('系统',`🔥 弹幕有点多,聚合出话题「${m.topic}」(${m.count}/${m.total}条),统一回复`);
+        break;
+      case 'reply_start':{
+        curReply={user:m.reply_to,emotion:m.emotion,audioPlayed:false,mode:m.mode||'danmaku',event:m.event,lastSent:null};
+        setState('speaking');
+        subtitleStart(m.emotion);
+        const bd=badge(m.tier);
+        if(m.mode==='topic'){
+          showReplyTarget(`🔥 正在回复话题「${esc(m.reply_to)}」 · ${m.count||'多'}条弹幕`);
+          $('subWho').textContent=`RINGRING · 回应话题「${m.reply_to}」`;
+          showBoard('topic',`🔥 话题「${m.reply_to}」`,m.items);
+        }else if(m.event==='gift'){
+          showReplyTarget(`🎁 答谢 ${bd}@${esc(m.reply_to)} 的「${esc(m.gift||'礼物')}」`);
+          $('subWho').textContent=`RINGRING · 答谢 @${m.reply_to}`;
+          showBoard('danmaku',`🎁 @${m.reply_to}`,m.items);
+        }else if(m.event==='follow'){
+          showReplyTarget(`💗 回应 @${esc(m.reply_to)} 的关注`);
+          $('subWho').textContent=`RINGRING · 回应关注`;
+          showBoard('danmaku',`💗 @${m.reply_to}`,m.items);
+        }else if(m.event==='enter'){
+          showReplyTarget(`🚪 欢迎 ${bd}@${esc(m.reply_to)} 进房`);
+          $('subWho').textContent=`RINGRING · 欢迎 @${m.reply_to}`;
+          showBoard('danmaku',`🚪 @${m.reply_to}`,m.items);
+        }else if(m.event==='idle'){
+          showReplyTarget(`☁️ 闲聊中…`);
+          $('subWho').textContent=`RINGRING · 闲聊`;
+          hideBoard();
+        }else{
+          showReplyTarget(`💬 正在回复 ${bd}@${esc(m.reply_to)}`);
+          $('subWho').textContent=`RINGRING · 回复 @${m.reply_to}`;
+          showBoard('danmaku',`💬 @${m.reply_to}`,m.items);
+        }
+        break;}
+      case 'reply_delta':
+        // 字幕不再跟随 LLM 流速,改为随语音逐句显示(见 audio_chunk)
+        curReply.fullText=(curReply.fullText||'')+m.text;
+        break;
+      case 'audio_chunk':
+        try{
+          const t0=pcm.push(m.data,m.sr||24000);
+          curReply.audioPlayed=true;
+          if(m.text!==curReply.lastSent){      // 该句的第一个音频块:按实际播放时刻上字幕
+            curReply.lastSent=m.text;
+            const txt=m.text;
+            const delay=Math.max(0,(t0-pcm.ctx.currentTime)*1000);
+            setTimeout(()=>subtitleAppend(txt),delay);
+          }
+        }catch(e){}
+        break;
+      case 'audio_end':
+        // 全部句子合成完毕仍无音频(TTS失败/关闭)→ 兜底直显全文;有音频则字幕已逐句同步
+        if(!curReply.audioPlayed && curReply.finalText) subtitleAppend(curReply.finalText);
+        break;
+      case 'reply_end':{
+        curReply.finalText=m.text;
+        const tag=m.mode==='topic'?`(回应话题「${m.reply_to}」)`
+          :m.event==='gift'?`(答谢 @${m.reply_to})`
+          :m.event==='follow'?`(回应关注 @${m.reply_to})`
+          :m.event==='enter'?`(欢迎 @${m.reply_to})`
+          :m.event==='idle'?'(主动闲聊)':`(回复 @${m.reply_to})`;
+        addDanmaku('RingRing',`[${m.emotion}] ${m.text} ${tag}`,'reply');
+        break;}
+      case 'room_event':{
+        const b=badge(m.tier);
+        if(m.event==='enter') addRow(`🚪 ${b}${esc(m.user)} 进入直播间`,'ev-enter');
+        else if(m.event==='follow') addRow(`💗 ${b}${esc(m.user)} 关注了主播!`,'ev-follow');
+        else addRow(`🎁 ${b}${esc(m.user)} 送出 ${esc(m.gift||'')}`,'ev-gift');
+        break;}
+      case 'reply_error':
+        addDanmaku('系统','回复出错:'+m.msg);
+        dbgPush('错误',m.msg,null,'error');
+        setState('idle'); subtitleHide(); hideReplyTarget();
+        break;
+      case 'memory_event':
+        memory=m.graph;
+        if(graphActive){ initGraph(); }
+        addDanmaku('系统', (m.new?'🧠 新记忆已写入图谱':'🧠 记忆已合并更新'));
+        break;
+    }
+  };
+}
+
+/* ════════ Mock 模式(后端不可用时) ════════ */
+let mockStarted=false, botTimer=null, busy=false;
+const queue=[];
+const botNames=['星河漫游','奶茶不加冰','键盘侠克星','夜风','摸鱼大师','量子菠萝','aurora','小笼包成精','打工人凛','薯片暴徒'];
+const botMsgs=['RingRing好可爱!','哈哈哈哈哈哈','来了来了','RingRing今天吃了什么?','唱首歌吧!','前排打卡','老婆!!','111111','主播是AI吗?','兔兔包包好可爱','可爱捏','今天的裙子好好看','蹲一个歌回','第一次来,这是AI主播?','RingRing声音好听','什么时候玩恐怖游戏'];
+
+function startMock(reason){
+  if(mockStarted)return; mockStarted=true; serverMode=false;
+  addDanmaku('系统',reason);
+  addDanmaku('系统','欢迎来到RingRing的直播间,点左上角 ▶ 开始直播~');
+}
+
+function botLoop(){
+  clearTimeout(botTimer);
+  if(serverMode||!liveOn||!$('botSwitch').checked)return;
+  botTimer=setTimeout(()=>{
+    const user=botNames[Math.floor(Math.random()*botNames.length)];
+    const msg=botMsgs[Math.floor(Math.random()*botMsgs.length)];
+    addDanmaku(user,msg);
+    const isQ=/[??]|吗|什么|为什么|怎么/.test(msg);
+    const prob=isQ?Math.min(config.bot.replyProb+0.3,0.9):config.bot.replyProb;
+    if(Math.random()<prob)mockEnqueue(user,msg,false);
+    botLoop();
+  },config.bot.interval*(0.5+Math.random()));
+}
+
+function mockEnqueue(user,msg,manual){
+  if(manual)queue.unshift({user,msg});
+  else{if(queue.length>=3)return;queue.push({user,msg});}
+  mockPump();
+}
+
+async function mockPump(){
+  if(!liveOn){busy=false;return;}
+  if(busy||queue.length===0)return;
+  busy=true;
+  const {user,msg}=queue.shift();
+  setState('thinking');
+  const {emotion,text}=await mockLLM.reply(user,msg);
+  setState('speaking');
+  subtitleStart(emotion);
+  showReplyTarget(`💬 正在回复 @${esc(user)}`);
+  showBoard('danmaku',`💬 @${user}`,[{user,text:msg}]);
+  let ttsDone=false,typeDone=false;
+  const finish=()=>{
+    if(!(ttsDone&&typeDone))return;
+    setTimeout(()=>{subtitleHide();hideReplyTarget();setState('idle');busy=false;mockPump();},800);
+  };
+  browserSpeak(text,()=>{ttsDone=true;finish();});
+  for(let i=0;i<text.length;i++){subtitleAppend(text[i]);await sleep(55);}
+  typeDone=true;finish();
+  addDanmaku('RingRing',`[${emotion}] ${text} (回复 @${user})`,'reply');
+  memorizeLocal(user,msg,text,emotion);
+}
+
+/* ── 手动弹幕(双模式分流) ── */
+function sendManual(){
+  const input=$('dmInput');
+  const v=input.value.trim();
+  const tier=$('myTier').value;
+  const action=$('myAction').value;
+  if(!liveOn){addDanmaku('系统','还没开播哦,先点左上角 ▶ 开始直播');return;}
+  pcm.ensure();
+  if(action!=='danmaku'){
+    // 动作事件:送礼/关注/进房(与机器人模拟的事件同一条链路)
+    if(serverMode&&ws&&ws.readyState===1){
+      const [ev,gift]=action.split(':');
+      ws.send(JSON.stringify({type:'user_event',user:'你',tier,event:ev,gift:gift||null}));
+      $('myAction').value='danmaku';
+    }else addDanmaku('系统','动作事件需要连接后端');
+    return;
+  }
+  if(!v)return;
+  input.value='';
+  if(serverMode&&ws&&ws.readyState===1){
+    ws.send(JSON.stringify({type:'danmaku',user:'你',text:v,tier}));  // 由后端回显
+  }else{
+    addDanmaku('你',v,'manual',tier);
+    mockEnqueue('你',v,true);
+  }
+}
+$('liveBtn').onclick=()=>{
+  pcm.ensure();
+  if(serverMode&&ws&&ws.readyState===1){
+    ws.send(JSON.stringify({type:'live_switch',on:!liveOn}));
+  }else{
+    setLiveUI(!liveOn);
+    if(liveOn){
+      addDanmaku('系统','📺 直播开始!(本地模拟模式)');
+      botLoop();
+      if(!mockGreeted){mockGreeted=true;mockEnqueue('系统','和大家打个招呼吧',true);}
+      else mockPump();
+    }else{
+      queue.length=0;
+      addDanmaku('系统','⏸ 直播已暂停');
+      try{speechSynthesis.cancel();}catch(e){}
+    }
+  }
+};
+$('dmSend').onclick=sendManual;
+$('dmInput').addEventListener('keydown',e=>{if(e.key==='Enter')sendManual()});
+$('botSwitch').addEventListener('change',()=>{
+  if(serverMode&&ws&&ws.readyState===1) ws.send(JSON.stringify({type:'bot_switch',on:$('botSwitch').checked}));
+  else botLoop();
+});
+
+/* ════════ 记忆图谱可视化 ════════ */
+const canvas=$('graphCanvas');
+const ctx=canvas.getContext('2d');
+let gNodes=[],gLinks=[],selectedNode=null,dragNode=null,graphActive=false;
+
+$('memLegend').innerHTML=['root','fan','promise','preference','event'].map(t=>
+  `<span class="lg" style="background:${TYPE_COLOR[t]}"></span>${TYPE_NAME[t]}<br>`).join('');
+
+function initGraph(){
+  const w=canvas.width,h=canvas.height;
+  const old={};
+  gNodes.forEach(n=>old[n.id]={x:n.x,y:n.y});
+  gNodes=memory.nodes.map((n,i)=>({...n,
+    x:old[n.id]?old[n.id].x:w/2+(n.id==='root'?0:Math.cos(i*1.7)*180+(Math.random()-0.5)*60),
+    y:old[n.id]?old[n.id].y:h/2+(n.id==='root'?0:Math.sin(i*1.7)*150+(Math.random()-0.5)*60),
+    vx:0,vy:0,r:n.id==='root'?36:27,
+  }));
+  gLinks=memory.links.map(l=>({...l,s:gNodes.find(n=>n.id===l.a),t:gNodes.find(n=>n.id===l.b)}))
+                     .filter(l=>l.s&&l.t);
+  if(selectedNode){ const n2=gNodes.find(n=>n.id===selectedNode.id); selectedNode=n2||null; if(n2)renderMemDetail(n2); }
+}
+
+function tickGraph(){
+  if(!graphActive)return;
+  const w=canvas.width,h=canvas.height;
+  for(let i=0;i<gNodes.length;i++)for(let j=i+1;j<gNodes.length;j++){
+    const a=gNodes[i],b=gNodes[j];
+    let dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy||1,d=Math.sqrt(d2);
+    const f=5200/d2;dx/=d;dy/=d;
+    a.vx-=dx*f;a.vy-=dy*f;b.vx+=dx*f;b.vy+=dy*f;
+  }
+  for(const l of gLinks){
+    let dx=l.t.x-l.s.x,dy=l.t.y-l.s.y,d=Math.sqrt(dx*dx+dy*dy)||1;
+    dx/=d;dy/=d;
+    const f=(d-150)*0.00008*d;
+    l.s.vx+=dx*f;l.s.vy+=dy*f;l.t.vx-=dx*f;l.t.vy-=dy*f;
+  }
+  for(const n of gNodes){
+    n.vx+=(w/2-n.x)*0.0015;n.vy+=(h/2-n.y)*0.0015;
+    if(n!==dragNode){n.x+=n.vx*=0.85;n.y+=n.vy*=0.85;}
+    n.x=Math.max(n.r+10,Math.min(w-n.r-10,n.x));
+    n.y=Math.max(n.r+10,Math.min(h-n.r-10,n.y));
+  }
+  drawGraph();
+  requestAnimationFrame(tickGraph);
+}
+
+function drawGraph(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(const l of gLinks){
+    ctx.strokeStyle='oklch(86% 0.03 298)';ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(l.s.x,l.s.y);ctx.lineTo(l.t.x,l.t.y);ctx.stroke();
+    ctx.fillStyle='oklch(62% 0.04 298)';ctx.font='10px sans-serif';ctx.textAlign='center';
+    ctx.fillText(l.label,(l.s.x+l.t.x)/2,(l.s.y+l.t.y)/2-5);
+  }
+  for(const n of gNodes){
+    const color=TYPE_COLOR[n.type]||'#8d7ad0';
+    if(selectedNode===n){
+      ctx.beginPath();ctx.arc(n.x,n.y,n.r+6,0,7);ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();
+    }
+    ctx.beginPath();ctx.arc(n.x,n.y,n.r,0,7);
+    ctx.fillStyle='oklch(99% 0.005 300)';ctx.fill();
+    ctx.fillStyle=color+'2e';ctx.fill();
+    ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle='oklch(32% 0.04 300)';ctx.font=(n.id==='root'?'bold 12px':'11px')+' sans-serif';ctx.textAlign='center';
+    const title=n.title,max=6;
+    if(title.length<=max)ctx.fillText(title,n.x,n.y+4);
+    else{ctx.fillText(title.slice(0,max),n.x,n.y-2);ctx.fillText(title.slice(max,max*2)+(title.length>max*2?'…':''),n.x,n.y+11);}
+    if(n.dialogues&&n.dialogues.length){
+      ctx.beginPath();ctx.arc(n.x+n.r-4,n.y-n.r+4,9,0,7);
+      ctx.fillStyle='#e08fae';ctx.fill();
+      ctx.fillStyle='oklch(99% 0.005 300)';ctx.font='bold 10px sans-serif';
+      ctx.fillText(n.dialogues.length,n.x+n.r-4,n.y-n.r+7.5);
+    }
+  }
+}
+
+const hitNode=(x,y)=>gNodes.find(n=>(n.x-x)**2+(n.y-y)**2<=n.r*n.r);
+canvas.addEventListener('mousedown',e=>{
+  const r=canvas.getBoundingClientRect();
+  const n=hitNode(e.clientX-r.left,e.clientY-r.top);
+  if(n){dragNode=n;canvas.style.cursor='grabbing';}
+});
+canvas.addEventListener('mousemove',e=>{
+  const r=canvas.getBoundingClientRect();
+  if(dragNode){dragNode.x=e.clientX-r.left;dragNode.y=e.clientY-r.top;}
+  else canvas.style.cursor=hitNode(e.clientX-r.left,e.clientY-r.top)?'pointer':'grab';
+});
+window.addEventListener('mouseup',e=>{
+  if(dragNode){
+    const r=canvas.getBoundingClientRect();
+    const n=hitNode(e.clientX-r.left,e.clientY-r.top);
+    if(n===dragNode){selectedNode=n;renderMemDetail(n);}
+    dragNode=null;canvas.style.cursor='grab';
+  }
+});
+
+function renderMemDetail(n){
+  $('memTitle').textContent=n.title;
+  $('memTags').innerHTML=`<span class="tag" style="color:${TYPE_COLOR[n.type]||'#8d7ad0'}">${TYPE_NAME[n.type]||n.type}</span><span class="tag">对话 ${(n.dialogues||[]).length} 条</span>`;
+  $('memSummary').textContent=n.summary;
+  const convs=$('memConvs');
+  if(!n.dialogues||!n.dialogues.length){convs.innerHTML='<div class="mem-empty">该节点下暂无对话记录<br>🎀</div>';return;}
+  convs.innerHTML=n.dialogues.map(d=>
+    `<div class="conv"><div class="t">${esc(d.t)}</div><div class="q">${esc(d.q)}</div><div class="a">${esc(d.a)}</div></div>`).join('');
+  convs.scrollTop=convs.scrollHeight;
+}
+
+function resizeCanvas(){
+  const rect=canvas.parentElement.getBoundingClientRect();
+  canvas.width=rect.width-360;
+  canvas.height=rect.height;
+}
+
+/* ════════ 页面切换 & 设置 ════════ */
+document.querySelectorAll('nav button').forEach(btn=>{
+  btn.onclick=()=>{
+    document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+    $('page-'+btn.dataset.page).classList.add('active');
+    if(btn.dataset.page==='memory'){
+      resizeCanvas();
+      if(serverMode)loadGraphFromServer();
+      initGraph();
+      graphActive=true;tickGraph();
+    }else graphActive=false;
+  };
+});
+window.addEventListener('resize',()=>{if(graphActive)resizeCanvas()});
+
+const provNames={mock:'模拟',claude:'Claude',openai:'OpenAI',deepseek:'DeepSeek',qwen:'通义'};
+const ttsNames={browser:'浏览器内置',edge:'edge-tts',aliyun:'阿里云',volc:'火山引擎',none:'已关闭'};
+$('cfgRate').oninput=e=>$('rateVal').textContent=e.target.value;
+$('cfgPitch').oninput=e=>$('pitchVal').textContent=e.target.value;
+$('cfgBotSpeed').oninput=e=>$('botSpeedVal').textContent=(e.target.value/1000)+'s';
+$('cfgReplyProb').oninput=e=>$('probVal').textContent=e.target.value+'%';
+$('cfgLLM').onchange=e=>{
+  $('llmHint').textContent= serverMode
+    ? '当前已连接后端:LLM/TTS 由 server 配置决定(deepseek-v4-pro + qwen3-tts-flash),此处选择仅对本地模拟模式生效。'
+    : (e.target.value==='mock' ? '当前为模拟模式:用内置关键词话术库回复。' : '该选择在本地模拟模式下仅为占位;请启动后端获得真实回复。');
+};
+
+function saveSettings(){
+  config.llm.provider=$('cfgLLM').value;
+  config.tts.provider=$('cfgTTS').value;
+  config.tts.rate=parseFloat($('cfgRate').value);
+  config.tts.pitch=parseFloat($('cfgPitch').value);
+  config.bot.interval=parseInt($('cfgBotSpeed').value);
+  config.bot.replyProb=parseInt($('cfgReplyProb').value)/100;
+  if(!serverMode){
+    $('chipLLM').textContent=provNames[config.llm.provider];
+    $('chipTTS').textContent=ttsNames[config.tts.provider];
+    botLoop();
+  }
+  const t=$('toast');t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1500);
+}
+
+/* ════════ 启动 ════════ */
+if('speechSynthesis' in window)speechSynthesis.getVoices();
+setState('idle');
+connectWS();
+initLive2D();
+
+</script>
+</body>
+</html>
