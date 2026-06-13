@@ -304,11 +304,12 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
         seq = 0
         while True:
             try:
-                s = await asyncio.wait_for(sent_q.get(), 120)   # 防孤儿任务泄漏
+                item = await asyncio.wait_for(sent_q.get(), 120)   # 防孤儿任务泄漏
             except asyncio.TimeoutError:
                 break
-            if s is None:
+            if item is None:
                 break
+            s, emo = item                       # (句子, 情绪) —— 情绪驱动 TTS 韵律
             # 剥掉句中混入的情绪标签(如 [温柔]),避免 TTS 把标签念出来/字幕显示标签
             s = re.sub(r"[\[【][^\]】]{1,6}[\]】]", "", s).strip()
             if not s:
@@ -316,7 +317,7 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
             ts = time.time()
             first = True
             try:
-                async for b64 in tts.stream(s):
+                async for b64 in tts.stream(s, emo):
                     seq += 1
                     if first:
                         first = False
@@ -364,14 +365,14 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
             for i in range(0, len(parts) - 1, 2):
                 s = (parts[i] + parts[i + 1]).strip()
                 if s:
-                    sent_q.put_nowait(s)
+                    sent_q.put_nowait((s, emotion))
                     first_sentence_sent = True
             buf = parts[-1]
         elif not first_sentence_sent and len(buf) >= 14 and ("," in buf or "," in buf):
             cut = max(buf.rfind(","), buf.rfind(","))
             s = buf[:cut + 1].strip()
             if s:
-                sent_q.put_nowait(s)
+                sent_q.put_nowait((s, emotion))
                 first_sentence_sent = True
             buf = buf[cut + 1:]
 
@@ -384,7 +385,7 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
         await broadcast({"type": "reply_delta", "text": text_only})
         buf = text_only
     if buf.strip():
-        sent_q.put_nowait(buf.strip())
+        sent_q.put_nowait((buf.strip(), emotion))
     sent_q.put_nowait(None)
 
     await dbg("LLM完成", f"{len(full)}字", (time.time() - t_llm) * 1000)

@@ -174,3 +174,4 @@ LLM streaming 输出 → 按标点切句 → 每句立即送 TTS
 - TTS:edge-tts(pip 安装即用);备选 [阿里云 Qwen-TTS Realtime](https://www.alibabacloud.com/help/zh/model-studio/qwen-tts-realtime)
 - 全链路参考:[Ikaros-521/AI-Vtuber](https://github.com/Ikaros-521/AI-Vtuber)
 - 最小化单页参考:[v3ucn/live2d-TTS-LLM-GPT-SoVITS-Vtuber](https://github.com/v3ucn/live2d-TTS-LLM-GPT-SoVITS-Vtuber)
+- 微动作 / 情绪联动参考:[moeru-ai/airi](https://github.com/moeru-ai/airi)(浏览器优先的自托管 AI 伙伴,Live2D/VRM auto blink、look-at、LLM 驱动动画)

@@ -390,7 +390,7 @@ function setLiveUI(on){
   b.textContent=on?'⏸ 暂停':'▶ 开始直播';
   b.classList.toggle('pause',on);
   if(!on){
-    setState('idle');subtitleHide();hideReplyTarget();
+    setState('idle');subtitleHide();hideReplyTarget();setEmotion('平静');
     try{pcm.ctx&&pcm.ctx.suspend();}catch(e){}
   }else{
     try{pcm.ctx&&pcm.ctx.resume();}catch(e){}
@@ -479,9 +479,33 @@ setInterval(()=>{
 },500);
 
 /* ════════ Live2D 模块:本地 live2d_model/ 优先,官方公模 Haru 兜底 ════════ */
-const L2D={model:null,app:null,mouth:0};
+const L2D={model:null,app:null,mouth:0,cubism4:false,setP:null,
+  blink:1,blinkStart:0,nextBlink:0,                 // 自动眨眼
+  gx:0,gy:0,nextWander:0,lastGlance:0,              // 视线
+  emoCur:{browL:0,browR:0,form:0,eyeOpen:1,cheek:0},
+  emoTarget:{browL:0,browR:0,form:0,eyeOpen:1,cheek:0}};
 // Neuro 复刻项目(kimjammer/Neuro)同款:Live2D 官方公模 Hiyori(桃濑日和)
 const L2D_FALLBACK='https://cdn.jsdelivr.net/gh/Live2D/CubismWebSamples@develop/Samples/Resources/Hiyori/Hiyori.model3.json';
+
+// 情绪 → 面部参数(Cubism4 标准参数;眨眼系数叠加在 eyeOpen 上)
+const EMO_FACE={
+  '开心':{browL:0.4, browR:0.4, form:1.0,  eyeOpen:0.92, cheek:0.45},
+  '惊讶':{browL:1.0, browR:1.0, form:0.25, eyeOpen:1.0,  cheek:0},
+  '委屈':{browL:-1.0,browR:-1.0,form:-0.9, eyeOpen:0.72, cheek:0.35},
+  '害羞':{browL:0.25,browR:0.25,form:0.4,  eyeOpen:0.85, cheek:1.0},
+  '平静':{browL:0,   browR:0,   form:0,    eyeOpen:1.0,  cheek:0},
+};
+function setEmotion(emo){ L2D.emoTarget = EMO_FACE[emo] || EMO_FACE['平静']; }
+// 新弹幕 → 视线短暂瞟向弹幕区(右侧);节流 + 概率,避免刷屏时频繁抽动
+function l2dGlance(){
+  if(!L2D.model)return;
+  const now=performance.now();
+  if(now-L2D.lastGlance<1200 || Math.random()>0.6)return;
+  L2D.lastGlance=now;
+  L2D.gx=L2D.app.screen.width*1.05;
+  L2D.gy=L2D.app.screen.height*(0.30+Math.random()*0.14);
+  L2D.nextWander=now+1300;
+}
 
 async function initLive2D(){
   if(!(window.PIXI&&PIXI.live2d&&PIXI.live2d.Live2DModel)){console.warn('Live2D 运行时未加载,使用静态立绘');return;}
@@ -514,8 +538,26 @@ async function initLive2D(){
     const setMouth=core.setParameterValueById
       ? v=>core.setParameterValueById('ParamMouthOpenY',v)
       : v=>core.setParamFloat('PARAM_MOUTH_OPEN_Y',v);
+    // 微动作 / 情绪:Cubism4 才驱动眉眼嘴形腮红;关掉内置自动眨眼(否则会覆盖我们写的眼参),视线改为自控
+    L2D.cubism4=!!core.setParameterValueById;
+    L2D.setP=L2D.cubism4?((id,v)=>{try{core.setParameterValueById(id,v)}catch(e){}}):(()=>{});
+    try{im.eyeBlink=undefined;}catch(e){}
+    try{model.autoInteract=false;}catch(e){}
     const mmUpdate=im.motionManager.update.bind(im.motionManager);
-    im.motionManager.update=(...a)=>{const r=mmUpdate(...a);try{setMouth(L2D.mouth);}catch(e){}return r;};
+    im.motionManager.update=(...a)=>{
+      const r=mmUpdate(...a);
+      try{
+        setMouth(L2D.mouth);
+        if(L2D.cubism4){
+          const e=L2D.emoCur,sp=L2D.setP;
+          sp('ParamBrowLY',e.browL); sp('ParamBrowRY',e.browR);
+          sp('ParamMouthForm',e.form); sp('ParamCheek',e.cheek);
+          const eo=Math.max(0,Math.min(1,e.eyeOpen*L2D.blink));
+          sp('ParamEyeLOpen',eo); sp('ParamEyeROpen',eo);
+        }
+      }catch(e){}
+      return r;
+    };
     model.on('hit',()=>{try{model.motion('TapBody')||model.motion('Tap')||model.motion('tap_body');}catch(e){}});
     L2D.model=model;L2D.app=app;
     $('avatarImg').style.display='none';
@@ -541,6 +583,26 @@ async function initLive2D(){
     v=0.15+Math.random()*0.55;
   }
   L2D.mouth=L2D.mouth*0.65+v*0.35;
+
+  const now=performance.now();
+  // ── 微动作①:自动眨眼(闭 0.42 / 睁 0.58,总 150ms,间隔 1.8~6s) ──
+  if(L2D.blinkStart){
+    const bt=(now-L2D.blinkStart)/150;
+    if(bt>=1){L2D.blink=1;L2D.blinkStart=0;L2D.nextBlink=now+1800+Math.random()*4200;}
+    else L2D.blink = bt<0.42 ? 1-bt/0.42 : (bt-0.42)/0.58;
+  }else if(now>=L2D.nextBlink){L2D.blinkStart=now;}
+  // ── 微动作②:视线 idle 漂移(被 l2dGlance 临时改写以跟随弹幕) ──
+  if(now>=L2D.nextWander){
+    L2D.gx=L2D.app.screen.width*(0.34+Math.random()*0.32);
+    L2D.gy=L2D.app.screen.height*(0.28+Math.random()*0.26);
+    L2D.nextWander=now+1500+Math.random()*2600;
+  }
+  try{L2D.model.focus(L2D.gx,L2D.gy);}catch(e){}
+  // ── 情绪:面部参数平滑过渡 ──
+  const tg=L2D.emoTarget,c=L2D.emoCur,k=0.12;
+  c.browL+=(tg.browL-c.browL)*k; c.browR+=(tg.browR-c.browR)*k;
+  c.form+=(tg.form-c.form)*k; c.eyeOpen+=(tg.eyeOpen-c.eyeOpen)*k;
+  c.cheek+=(tg.cheek-c.cheek)*k;
 })();
 
 /* ════════ 本地模拟 Provider(后端不在时兜底) ════════ */
@@ -655,6 +717,7 @@ function addRow(html,cls=''){
 function addDanmaku(user,text,cls='',tier){
   const b=(user==='RingRing'||user==='系统')?'':badge(tier);
   addRow(`${b}<span class="u">${esc(user)}</span>${esc(text)}`,cls);
+  if(user!=='RingRing'&&user!=='系统')l2dGlance();   // 真实观众弹幕 → 视线瞟过去
 }
 
 setInterval(()=>{
@@ -730,7 +793,7 @@ function connectWS(){
       case 'state':
         if(m.value==='idle'){
           const wait=Math.max(pcm.drainMs,0)+600;
-          setTimeout(()=>{ if(state!=='thinking'){ setState('idle'); subtitleHide(); hideReplyTarget(); } },wait);
+          setTimeout(()=>{ if(state!=='thinking'){ setState('idle'); subtitleHide(); hideReplyTarget(); setEmotion('平静'); } },wait);
         } else setState(m.value);
         break;
       case 'topic_agg':
@@ -739,6 +802,7 @@ function connectWS(){
       case 'reply_start':{
         curReply={user:m.reply_to,emotion:m.emotion,audioPlayed:false,mode:m.mode||'danmaku',event:m.event,lastSent:null};
         setState('speaking');
+        setEmotion(m.emotion);          // 情绪 → Live2D 表情
         subtitleStart(m.emotion);
         const bd=badge(m.tier);
         if(m.mode==='topic'){
@@ -805,7 +869,7 @@ function connectWS(){
       case 'reply_error':
         addDanmaku('系统','回复出错:'+m.msg);
         dbgPush('错误',m.msg,null,'error');
-        setState('idle'); subtitleHide(); hideReplyTarget();
+        setState('idle'); subtitleHide(); hideReplyTarget(); setEmotion('平静');
         break;
       case 'memory_event':
         memory=m.graph;
@@ -856,13 +920,14 @@ async function mockPump(){
   setState('thinking');
   const {emotion,text}=await mockLLM.reply(user,msg);
   setState('speaking');
+  setEmotion(emotion);          // 情绪 → Live2D 表情(本地模拟)
   subtitleStart(emotion);
   showReplyTarget(`💬 正在回复 @${esc(user)}`);
   showBoard('danmaku',`💬 @${user}`,[{user,text:msg}]);
   let ttsDone=false,typeDone=false;
   const finish=()=>{
     if(!(ttsDone&&typeDone))return;
-    setTimeout(()=>{subtitleHide();hideReplyTarget();setState('idle');busy=false;mockPump();},800);
+    setTimeout(()=>{subtitleHide();hideReplyTarget();setEmotion('平静');setState('idle');busy=false;mockPump();},800);
   };
   browserSpeak(text,()=>{ttsDone=true;finish();});
   for(let i=0;i<text.length;i++){subtitleAppend(text[i]);await sleep(55);}

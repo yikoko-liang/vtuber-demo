@@ -108,8 +108,9 @@ class QwenTTS:
                 if b64:
                     yield b64
 
-    async def stream(self, text: str):
-        """失败自动重试2次(换新连接);已出过音频块则不重试,避免重复播报。"""
+    async def stream(self, text: str, emotion: str = "平静"):
+        """失败自动重试2次(换新连接);已出过音频块则不重试,避免重复播报。
+        (qwen3-tts 流式不支持韵律参数,emotion 仅为统一接口签名,实际不生效。)"""
         last = None
         for attempt in range(3):
             got = False
@@ -136,12 +137,22 @@ class CosyVoiceTTS:
     """
     WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
 
+    # 情绪 → 韵律。rate/pitch∈[0.5,2.0]、volume∈[0,100] 是 run-task 原生参数,
+    # 复刻音色直接支持(无需 SSML,无 "SSML not supported" 风险)。
+    EMO_PROSODY = {
+        "开心": (1.12, 1.12, 56),
+        "惊讶": (1.16, 1.20, 60),
+        "委屈": (0.90, 0.94, 46),
+        "害羞": (0.96, 1.08, 48),
+        "平静": (1.00, 1.00, 50),
+    }
+
     def __init__(self, api_key: str, voice: str, model: str = "cosyvoice-v3-flash"):
         self.api_key = api_key
         self.voice = voice
         self.model = model
 
-    async def _stream_once(self, text: str):
+    async def _stream_once(self, text: str, rate=1.0, pitch=1.0, volume=50):
         tid = uuid.uuid4().hex
         headers = {"Authorization": f"Bearer {self.api_key}"}
         async with websockets.connect(self.WS_URL, additional_headers=headers,
@@ -154,6 +165,7 @@ class CosyVoiceTTS:
                     "model": self.model,
                     "parameters": {"text_type": "PlainText", "voice": self.voice,
                                    "format": "pcm", "sample_rate": 24000,
+                                   "rate": rate, "pitch": pitch, "volume": volume,
                                    "language_hints": ["zh"]},
                     "input": {},
                 }}))
@@ -178,13 +190,15 @@ class CosyVoiceTTS:
                         f"cosyvoice {ev['header'].get('error_code')}: "
                         f"{ev['header'].get('error_message', '')[:200]}")
 
-    async def stream(self, text: str):
-        """失败自动重试2次;已出过音频块则不重试,避免重复播报。"""
+    async def stream(self, text: str, emotion: str = "平静"):
+        """失败自动重试2次;已出过音频块则不重试,避免重复播报。
+        emotion 映射到 rate/pitch/volume,让复刻音色带上情绪起伏。"""
+        rate, pitch, volume = self.EMO_PROSODY.get(emotion, (1.0, 1.0, 50))
         last = None
         for _ in range(3):
             got = False
             try:
-                async for b in self._stream_once(text):
+                async for b in self._stream_once(text, rate, pitch, volume):
                     got = True
                     yield b
                 return
