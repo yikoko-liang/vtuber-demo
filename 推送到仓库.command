@@ -3,6 +3,10 @@
 cd "$(dirname "$0")" || exit 1
 echo "═══ 推送 vtuber-demo ═══"
 
+# 清理可能残留的 git 锁文件(避免 "index.lock exists" 阻塞)
+rm -f .git/*.lock .git/objects/maintenance.lock 2>/dev/null
+find .git/objects -name 'tmp_obj_*' -delete 2>/dev/null
+
 cat > .gitignore <<'EOF'
 api key
 keys.env
