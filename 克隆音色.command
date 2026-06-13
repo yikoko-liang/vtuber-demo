@@ -1,5 +1,5 @@
 #!/bin/zsh
-# 用 server/moli_daily.wav 在 CosyVoice3 上克隆音色,然后自动重启服务
+# 用 server/gugugaga.wav 在 CosyVoice3 上克隆音色,然后自动重启服务
 cd "$(dirname "$0")/server" || exit 1
 echo "═══ CosyVoice3 声音复刻 ═══"
 [ -d .venv ] || python3 -m venv .venv

@@ -9,6 +9,7 @@ fi
 source .venv/bin/activate
 echo "[2/3] 安装依赖(首次约1分钟)..."
 pip install -r requirements.txt --quiet --disable-pip-version-check
-echo "[3/3] 启动服务,就绪后将自动打开浏览器..."
-( until curl -s -o /dev/null http://127.0.0.1:8000; do sleep 1; done; open "http://localhost:8000" ) &
+echo "[3/3] 启动服务中..."
+echo "  浏览器请打开并【保持】这一个标签: http://localhost:8000"
+echo "  (不再自动新开标签 —— 避免重复标签导致音频未解锁;重启后端时这个标签会自动重连、声音不断)"
 exec python main.py

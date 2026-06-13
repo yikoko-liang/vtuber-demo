@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>ringring · AI 虚拟主播</title>
+<title>凑企鹅 · AI 虚拟主播</title>
 <style>
   /* ─────────────────────────────────────────────
      设计语言:取色自 ringring 立绘
@@ -136,6 +136,9 @@
   .dm-tools{display:flex;gap:8px;padding:10px 16px 0}
   .dm-tools select{flex:1;background:var(--bg);border:1.5px solid var(--line);border-radius:9px;padding:6px 8px;color:var(--ink);font-size:12px;outline:none;font-family:inherit}
   .dm-tools select:focus{border-color:var(--lav)}
+  .dm-presets{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 0}
+  .dm-presets .pchip{font-size:11.5px;border:1px solid var(--lav-soft);background:var(--wash);color:var(--lav-deep);border-radius:99px;padding:4px 11px;cursor:pointer;transition:all .25s var(--ease);white-space:nowrap;font-family:inherit;line-height:1.2}
+  .dm-presets .pchip:hover{background:var(--lav);color:oklch(99% 0.005 300);border-color:var(--lav)}
   .dm-input{display:flex;gap:8px;padding:10px 16px 16px}
   .dm-input input{flex:1;background:var(--bg);border:1.5px solid var(--line);border-radius:99px;padding:10px 16px;color:var(--ink);font-size:13px;outline:none;transition:border-color .3s var(--ease);font-family:inherit}
   .dm-input input:focus{border-color:var(--lav)}
@@ -183,6 +186,11 @@
   .save-btn:hover{background:var(--lav-deep)}
   .toast{position:fixed;bottom:34px;left:50%;transform:translateX(-50%) translateY(10px);background:var(--ink);color:var(--bg);padding:11px 26px;border-radius:99px;font-size:13px;opacity:0;transition:all .4s var(--ease);pointer-events:none}
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  /* 音频解锁提示条:浏览器要求真实点击才放声,挂起时浮出 */
+  #audioGate{position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:80;display:none;align-items:center;gap:8px;
+    background:var(--lav);color:oklch(99% 0.005 300);padding:10px 22px;border-radius:99px;font-size:14px;font-weight:600;
+    cursor:pointer;box-shadow:0 8px 24px oklch(60% 0.12 295/.45);animation:breath 2s var(--ease) infinite}
+  #audioGate:hover{background:var(--lav-deep)}
 
   /* ── Debug 调用监控面板 ── */
   .dbg-btn{border:1px solid var(--line);background:var(--surface);color:var(--ink-soft);border-radius:99px;padding:5px 12px;font-size:12px;cursor:pointer;font-family:inherit;margin-left:14px}
@@ -215,7 +223,7 @@
 <body>
 
 <header>
-  <div class="wordmark">ringring<small>AI VTUBER DEMO</small></div>
+  <div class="wordmark">凑企鹅<small>AI VTUBER DEMO</small></div>
   <nav>
     <button class="active" data-page="live">直播间</button>
     <button data-page="memory">记忆图谱</button>
@@ -238,7 +246,7 @@
       <span>🎀 <span id="likes">3621</span></span>
     </div>
     <div class="name-row">
-      <span class="vname">RingRing</span>
+      <span class="vname">凑企鹅</span>
       <span class="vstate" id="vstate">待机中</span>
       <span class="vstate rtarget" id="replyTarget" style="display:none"></span>
     </div>
@@ -248,7 +256,7 @@
     </div>
     <div class="avatar-zone" id="avatarWrap">
       <div class="avatar-glow"></div>
-      <img id="avatarImg" src="ringring.jpg" alt="RingRing"
+      <img id="avatarImg" src="ringring.jpg" alt="凑企鹅"
            onerror="this.style.display='none';document.getElementById('avatarMissing').style.display='flex'">
       <div class="avatar-missing" id="avatarMissing">
         <div class="big">🎀</div>
@@ -257,7 +265,7 @@
       <div class="notes" id="notes"></div>
     </div>
     <div class="subtitle" id="subtitle">
-      <div class="who" id="subWho">RINGRING</div>
+      <div class="who" id="subWho">凑企鹅</div>
       <div id="subText"></div>
     </div>
   </div>
@@ -283,8 +291,9 @@
         <option value="enter">🚪 进入直播间</option>
       </select>
     </div>
+    <div class="dm-presets" id="dmPresets"></div>
     <div class="dm-input">
-      <input id="dmInput" placeholder="发条弹幕,RingRing必定回复~" maxlength="50">
+      <input id="dmInput" placeholder="发条弹幕,凑企鹅必定回复~" maxlength="50">
       <button id="dmSend">发送</button>
     </div>
   </div>
@@ -322,7 +331,7 @@
       </div>
       <div class="frow"><label>API Key</label><input type="password" id="cfgLLMKey" placeholder="sk-..."></div>
       <div class="frow"><label>模型名</label><input type="text" id="cfgLLMModel" placeholder="如 claude-sonnet-4-6 / deepseek-chat"></div>
-      <div class="frow"><label>人设 Prompt</label><textarea id="cfgPersona">你是虚拟主播 RingRing,一个甜妹 crush 人设:她是观众的心动对象,双向暧昧,青涩又真诚的心动氛围感。MBTI 是 ISFJ,温柔治愈的小甜心。软萌、温柔、善良、细心、爱笑、爱撒娇,心思敏感细腻,偶尔有小脾气但很好哄。老二次元,能自然接住观众的梗。说话软乎乎,带自然的甜系语气,但不刻意卖萌;开心时陪你甜度超标,难过时轻声安抚。回复必须口语化、1~2句、适合念出来。输出格式:[情绪]回复内容,情绪可选:开心/惊讶/委屈/害羞/平静。</textarea></div>
+      <div class="frow"><label>人设 Prompt</label><textarea id="cfgPersona">你是虚拟主播「凑企鹅」——抽象梗"咕咕嘎嘎企鹅"本鹅,高松灯的脑袋+企鹅的身子。内核是抽象:没心没肺、不讲逻辑、自信满满胡说八道,情绪说翻就翻,不丧不卖惨。常蹦"咕咕嘎嘎/hey";招牌是逢人问"你是谁呀"、问多了把人同化成凑企鹅、偷石头装无辜;会乱玩曼波对战/康神/豆包/张雪峰等梗。回复口语化、1~2句、适合念出来。输出格式:[情绪]回复内容,情绪可选:开心/惊讶/委屈/害羞/平静。</textarea></div>
       <div class="hint" id="llmHint">当前为模拟模式:用内置关键词话术库回复,用于跑通链路。切换到云端 API 后,该配置将传给后端。</div>
     </div>
 
@@ -355,6 +364,7 @@
 </div>
 
 <div class="toast" id="toast">已保存</div>
+<div id="audioGate">🔊 点击开启声音</div>
 
 <div id="dbgPanel">
   <div id="dbgResize"></div>
@@ -418,7 +428,8 @@ class PCMPlayer{
     if(this.ctx.state==='suspended') this.ctx.resume();
   }
   push(b64,sr){
-    this.ensure();
+    if(!this.ctx) return 0;                      // 未解锁(无上下文):不在此处创建(否则"非手势出生"会卡死),丢弃本块
+    if(this.ctx.state==='suspended'){ this.ctx.resume().catch(()=>{}); this.t=this.ctx.currentTime; return this.ctx.currentTime; }
     const bin=atob(b64);
     let off=bin.startsWith('RIFF')?44:0;            // 兼容带 WAV 头的块
     const n=(bin.length-off)>>1;
@@ -437,10 +448,32 @@ class PCMPlayer{
     src.start(t0); this.t=t0+buf.duration;
     return t0;
   }
+  pushBuffer(buf){          // 调度已解码的 AudioBuffer(口头禅/歌曲);与 PCM 共用时间线+分析器→口型自动跟
+    if(!this.ctx) return 0;
+    if(this.ctx.state==='suspended'){ this.ctx.resume().catch(()=>{}); this.t=this.ctx.currentTime; return this.ctx.currentTime; }
+    const src=this.ctx.createBufferSource();
+    src.buffer=buf; src.connect(this.analyser);
+    const t0=Math.max(this.t,this.ctx.currentTime+0.06);
+    src.start(t0); this.t=t0+buf.duration;
+    return t0;
+  }
+  async decode(url){        // 取 mp3 → AudioBuffer,带缓存(无上下文则不解码,等手势)
+    if(!this.ctx) return null;
+    this._cache=this._cache||{};
+    if(this._cache[url]) return this._cache[url];
+    const r=await fetch(url); const ab=await r.arrayBuffer();
+    const b=await this.ctx.decodeAudioData(ab);
+    this._cache[url]=b; return b;
+  }
   get drainMs(){ return this.ctx?Math.max(0,(this.t-this.ctx.currentTime)*1000):0; }
 }
 const pcm=new PCMPlayer();
-document.addEventListener('click',()=>{try{pcm.ensure()}catch(e){}},{once:true});
+// 预制口头禅音频:连接后由后端 hello 下发 url 列表,提前解码缓存,保证播放时同步、按序
+let SFX_URLS=[];
+function preloadSfx(){ try{pcm.ensure();}catch(e){} SFX_URLS.forEach(u=>{pcm.decode(u).catch(()=>{});}); }
+document.addEventListener('click',()=>{try{pcm.ensure();preloadSfx();}catch(e){}},{once:true});
+// 任意交互(手势内)都创建/解锁音频上下文:这是唯一会创建上下文的地方,保证"手势内出生"→能放声
+['pointerdown','keydown','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{try{pcm.ensure();preloadSfx();}catch(e){}}));
 
 /* ════════ Debug 面板 ════════ */
 const TAG_CLS={'LLM请求':'tag-llm','LLM首字':'tag-llm','LLM完成':'tag-llm','TTS首块':'tag-tts','TTS':'tag-tts','记忆检索':'tag-mem','记忆缓冲':'tag-mem','调度':'tag-sched','队列':'tag-sched','话题聚合':'tag-topic','弹幕生成':'tag-topic','回复完成':'tag-llm','前端':'tag-cli','错误':''};
@@ -609,8 +642,8 @@ async function initLive2D(){
 class MockLLM{
   constructor(){
     this.rules=[
-      {kw:['和大家打个招呼'],replies:[['开心','哈喽,我是RingRing~你来啦,我等你好久了哦~']]},
-      {kw:['名字','你是谁','叫什么'],replies:[['开心','我叫RingRing呀,你记住了的话,我会偷偷开心很久的~']]},
+      {kw:['和大家打个招呼'],replies:[['开心','咕咕嘎嘎~我是凑企鹅!你是谁呀?看着看着你也变成凑企鹅啦,咕咕嘎嘎~']]},
+      {kw:['名字','你是谁','叫什么'],replies:[['开心','我叫凑企鹅!那你是谁呀?问着问着你也是凑企鹅了,咕咕嘎嘎~']]},
       {kw:['吃','饭','宵夜','零食'],replies:[['开心','今天吃了草莓大福,要是你也在就好了,可以分你一半~'],['害羞','被你发现啦,我又偷偷吃小饼干了…就吃了一块,真的~']]},
       {kw:['唱','歌'],replies:[['害羞','想听我唱歌吗?那…我小声唱,你要认真听哦~']]},
       {kw:['晚安','睡','困'],replies:[['平静','困了就早点睡吧,晚安,做个有我的梦也可以哦~']]},
@@ -650,7 +683,7 @@ const TYPE_NAME={root:'主播本体',fan:'粉丝互动',plan:'约定 / 计划',p
 
 let memory={
   nodes:[
-    {id:'root',type:'root',title:'RingRing',summary:'主播本体节点,所有记忆由此展开。',dialogues:[]},
+    {id:'root',type:'root',title:'凑企鹅',summary:'主播本体节点,所有记忆由此展开。',dialogues:[]},
     {id:'e5',type:'live',title:'今日直播',summary:'本场直播的实时对话记录(模拟模式)。',dialogues:[]},
   ],
   links:[{a:'root',b:'e5',label:'进行中'}],
@@ -693,7 +726,7 @@ function setState(s){
 }
 
 function showReplyTarget(html){const el=$('replyTarget');el.style.display='';el.innerHTML=html;}
-function hideReplyTarget(){$('replyTarget').style.display='none';$('subWho').textContent='RINGRING';hideBoard();}
+function hideReplyTarget(){$('replyTarget').style.display='none';$('subWho').textContent='凑企鹅';hideBoard();}
 function showBoard(mode,label,items){
   $('boardMode').className='bmode'+(mode==='topic'?' topic':'');
   $('boardMode').textContent=label;
@@ -715,9 +748,9 @@ function addRow(html,cls=''){
   list.scrollTop=list.scrollHeight;
 }
 function addDanmaku(user,text,cls='',tier){
-  const b=(user==='RingRing'||user==='系统')?'':badge(tier);
+  const b=(user==='凑企鹅'||user==='系统')?'':badge(tier);
   addRow(`${b}<span class="u">${esc(user)}</span>${esc(text)}`,cls);
-  if(user!=='RingRing'&&user!=='系统')l2dGlance();   // 真实观众弹幕 → 视线瞟过去
+  if(user!=='凑企鹅'&&user!=='系统')l2dGlance();   // 真实观众弹幕 → 视线瞟过去
 }
 
 setInterval(()=>{
@@ -739,6 +772,49 @@ function subtitleHide(){ $('subtitle').classList.remove('show'); }
 
 /* ════════ Server 模式:WebSocket 客户端 ════════ */
 let curReply={user:'',emotion:'平静',audioPlayed:false};
+
+/* ── 回复显示:把字幕/小黑板的切换对齐到"该回复音频真正开始播放"的时刻 ──
+   解决:文字略早于语音出现,且这条回复的字幕一直留到它的语音播完才被下一条替换 ── */
+let replyBufs={}, shownRid=null;
+function subtitleSetText(t){ const sp=$('subSpan'); if(sp) sp.textContent=t; }
+function maybeShowReply(rid,t0){
+  const R=replyBufs[rid]; if(!R||R.shown) return;
+  R.shown=true;
+  const now=pcm.ctx?pcm.ctx.currentTime:0;
+  const delay=Math.max(0,(t0-now)*1000-150);   // 文字比语音早约150ms出
+  setTimeout(()=>applyReplyUI(rid),delay);
+}
+function applyReplyUI(rid){
+  const R=replyBufs[rid]; if(!R) return; R.shown=true; shownRid=rid;
+  const m=R.meta, bd=badge(m.tier);
+  setState('speaking'); setEmotion(m.emotion);
+  subtitleStart(m.emotion); subtitleSetText(R.text||'');
+  if(m.mode==='topic'){
+    showReplyTarget(`🔥 正在回复话题「${esc(m.reply_to)}」 · ${m.count||'多'}条弹幕`);
+    $('subWho').textContent=`凑企鹅 · 回应话题「${m.reply_to}」`;
+    showBoard('topic',`🔥 话题「${m.reply_to}」`,m.items);
+  }else if(m.event==='gift'){
+    showReplyTarget(`🎁 答谢 ${bd}@${esc(m.reply_to)} 的「${esc(m.gift||'礼物')}」`);
+    $('subWho').textContent=`凑企鹅 · 答谢 @${m.reply_to}`;
+    showBoard('danmaku',`🎁 @${m.reply_to}`,m.items);
+  }else if(m.event==='follow'){
+    showReplyTarget(`💗 回应 @${esc(m.reply_to)} 的关注`);
+    $('subWho').textContent=`凑企鹅 · 回应关注`;
+    showBoard('danmaku',`💗 @${m.reply_to}`,m.items);
+  }else if(m.event==='enter'){
+    showReplyTarget(`🚪 欢迎 ${bd}@${esc(m.reply_to)} 进房`);
+    $('subWho').textContent=`凑企鹅 · 欢迎 @${m.reply_to}`;
+    showBoard('danmaku',`🚪 @${m.reply_to}`,m.items);
+  }else if(m.event==='idle'){
+    showReplyTarget(`☁️ 闲聊中…`);
+    $('subWho').textContent=`凑企鹅 · 闲聊`;
+    hideBoard();
+  }else{
+    showReplyTarget(`💬 正在回复 ${bd}@${esc(m.reply_to)}`);
+    $('subWho').textContent=`凑企鹅 · 回复 @${m.reply_to}`;
+    showBoard('danmaku',`💬 @${m.reply_to}`,m.items);
+  }
+}
 
 function connectWS(){
   if(!location.protocol.startsWith('http')) { startMock('file:// 打开,本地模拟模式;启动后端并访问 http://localhost:8000 体验真实链路'); return; }
@@ -767,6 +843,8 @@ function connectWS(){
         break;
       case 'hello':
         setLiveUI(!!m.live);
+        // 只记地址,预载/建上下文推迟到【首次用户手势】——避免非手势创建的 AudioContext 卡在 suspended 放不出声
+        if(Array.isArray(m.sfx_urls)) SFX_URLS=m.sfx_urls;
         break;
       case 'provider_status':{
         const fmt=s=>s.ok?`🟢 ${s.model}`:`🔴 ${s.model}`;
@@ -792,73 +870,60 @@ function connectWS(){
         break;
       case 'state':
         if(m.value==='idle'){
-          const wait=Math.max(pcm.drainMs,0)+600;
-          setTimeout(()=>{ if(state!=='thinking'){ setState('idle'); subtitleHide(); hideReplyTarget(); setEmotion('平静'); } },wait);
+          const wait=Math.max(pcm.drainMs,0)+700;
+          // 只有音频真正放完(缓冲≈0)才收起字幕,避免比语音先消失;还有后续回复在播就先不收
+          setTimeout(()=>{ if(state!=='thinking' && pcm.drainMs<160){ setState('idle'); subtitleHide(); hideReplyTarget(); setEmotion('平静'); shownRid=null; } },wait);
         } else setState(m.value);
         break;
       case 'topic_agg':
         addDanmaku('系统',`🔥 弹幕有点多,聚合出话题「${m.topic}」(${m.count}/${m.total}条),统一回复`);
         break;
-      case 'reply_start':{
-        curReply={user:m.reply_to,emotion:m.emotion,audioPlayed:false,mode:m.mode||'danmaku',event:m.event,lastSent:null};
-        setState('speaking');
-        setEmotion(m.emotion);          // 情绪 → Live2D 表情
-        subtitleStart(m.emotion);
-        const bd=badge(m.tier);
-        if(m.mode==='topic'){
-          showReplyTarget(`🔥 正在回复话题「${esc(m.reply_to)}」 · ${m.count||'多'}条弹幕`);
-          $('subWho').textContent=`RINGRING · 回应话题「${m.reply_to}」`;
-          showBoard('topic',`🔥 话题「${m.reply_to}」`,m.items);
-        }else if(m.event==='gift'){
-          showReplyTarget(`🎁 答谢 ${bd}@${esc(m.reply_to)} 的「${esc(m.gift||'礼物')}」`);
-          $('subWho').textContent=`RINGRING · 答谢 @${m.reply_to}`;
-          showBoard('danmaku',`🎁 @${m.reply_to}`,m.items);
-        }else if(m.event==='follow'){
-          showReplyTarget(`💗 回应 @${esc(m.reply_to)} 的关注`);
-          $('subWho').textContent=`RINGRING · 回应关注`;
-          showBoard('danmaku',`💗 @${m.reply_to}`,m.items);
-        }else if(m.event==='enter'){
-          showReplyTarget(`🚪 欢迎 ${bd}@${esc(m.reply_to)} 进房`);
-          $('subWho').textContent=`RINGRING · 欢迎 @${m.reply_to}`;
-          showBoard('danmaku',`🚪 @${m.reply_to}`,m.items);
-        }else if(m.event==='idle'){
-          showReplyTarget(`☁️ 闲聊中…`);
-          $('subWho').textContent=`RINGRING · 闲聊`;
-          hideBoard();
-        }else{
-          showReplyTarget(`💬 正在回复 ${bd}@${esc(m.reply_to)}`);
-          $('subWho').textContent=`RINGRING · 回复 @${m.reply_to}`;
-          showBoard('danmaku',`💬 @${m.reply_to}`,m.items);
-        }
-        break;}
+      case 'reply_start':
+        replyBufs[m.rid]={meta:m,text:'',shown:false};
+        for(const k in replyBufs){ if(+k < m.rid-20) delete replyBufs[k]; }   // 防膨胀
+        break;
       case 'reply_delta':
-        // 字幕不再跟随 LLM 流速,改为随语音逐句显示(见 audio_chunk)
-        curReply.fullText=(curReply.fullText||'')+m.text;
+        if(replyBufs[m.rid]){ replyBufs[m.rid].text+=m.text; if(m.rid===shownRid) subtitleSetText(replyBufs[m.rid].text); }
         break;
       case 'audio_chunk':
-        try{
-          const t0=pcm.push(m.data,m.sr||24000);
-          curReply.audioPlayed=true;
-          if(m.text!==curReply.lastSent){      // 该句的第一个音频块:按实际播放时刻上字幕
-            curReply.lastSent=m.text;
-            const txt=m.text;
-            const delay=Math.max(0,(t0-pcm.ctx.currentTime)*1000);
-            setTimeout(()=>subtitleAppend(txt),delay);
-          }
-        }catch(e){}
+        try{ const t0=pcm.push(m.data,m.sr||24000); maybeShowReply(m.rid,t0); }catch(e){}
         break;
+      case 'sfx':{
+        // 口头禅:预制音频替代 TTS;已预载则同步入队(与 PCM 按序),未命中再异步补
+        const play=(b)=>{ const t0=pcm.pushBuffer(b); maybeShowReply(m.rid,t0); };
+        try{
+          if(!pcm.ctx){ maybeShowReply(m.rid,0); break; }   // 未解锁:只显示字幕
+          const cached=pcm._cache&&pcm._cache[m.url];
+          if(cached) play(cached); else pcm.decode(m.url).then(b=>{if(b)play(b);}).catch(()=>{});
+        }catch(e){}
+        break;}
       case 'audio_end':
-        // 全部句子合成完毕仍无音频(TTS失败/关闭)→ 兜底直显全文;有音频则字幕已逐句同步
-        if(!curReply.audioPlayed && curReply.finalText) subtitleAppend(curReply.finalText);
+        // 整条回复完全没音频(TTS全失败)→ 兜底直接显示这条
+        if(replyBufs[m.rid] && !replyBufs[m.rid].shown) applyReplyUI(m.rid);
+        break;
+      case 'play_song':
+        // 答应唱歌:开场白说完后,接预制歌曲文件播放(口型靠分析器自动跟)
+        (async()=>{
+          const showSing=()=>{ setState('speaking'); showReplyTarget(`🎵 正在唱《${esc(m.title)}》`);
+            $('subWho').textContent=`凑企鹅 · 唱《${m.title}》`; subtitleStart('开心'); subtitleSetText(`🎵 ${m.title} 🎵`); };
+          try{
+            if(!pcm.ctx){ showSing(); return; }   // 未解锁:只显示唱歌字幕
+            const b=await pcm.decode(m.url);
+            if(!b){ showSing(); return; }
+            const t0=pcm.pushBuffer(b);
+            const delay=Math.max(0,(t0-pcm.ctx.currentTime)*1000-120);
+            setTimeout(showSing,delay);
+          }catch(e){ dbgPush('错误','歌曲加载失败:'+m.url,null,'error'); }
+        })();
         break;
       case 'reply_end':{
-        curReply.finalText=m.text;
+        if(replyBufs[m.rid]){ replyBufs[m.rid].text=m.text; if(m.rid===shownRid) subtitleSetText(m.text); }
         const tag=m.mode==='topic'?`(回应话题「${m.reply_to}」)`
           :m.event==='gift'?`(答谢 @${m.reply_to})`
           :m.event==='follow'?`(回应关注 @${m.reply_to})`
           :m.event==='enter'?`(欢迎 @${m.reply_to})`
           :m.event==='idle'?'(主动闲聊)':`(回复 @${m.reply_to})`;
-        addDanmaku('RingRing',`[${m.emotion}] ${m.text} ${tag}`,'reply');
+        addDanmaku('凑企鹅',`[${m.emotion}] ${m.text} ${tag}`,'reply');
         break;}
       case 'room_event':{
         const b=badge(m.tier);
@@ -884,12 +949,12 @@ function connectWS(){
 let mockStarted=false, botTimer=null, busy=false;
 const queue=[];
 const botNames=['星河漫游','奶茶不加冰','键盘侠克星','夜风','摸鱼大师','量子菠萝','aurora','小笼包成精','打工人凛','薯片暴徒'];
-const botMsgs=['RingRing好可爱!','哈哈哈哈哈哈','来了来了','RingRing今天吃了什么?','唱首歌吧!','前排打卡','老婆!!','111111','主播是AI吗?','兔兔包包好可爱','可爱捏','今天的裙子好好看','蹲一个歌回','第一次来,这是AI主播?','RingRing声音好听','什么时候玩恐怖游戏'];
+const botMsgs=['咕咕嘎嘎!','你是谁呀','我已经是凑企鹅了','偷石头被我看到了!','曼波!还是凑企鹅赢了','康神开播了','豆包说你能赢吗','唱到断气!','好想成为人类是吧','gugugaga','hey~','张雪峰我还记得你','凑企鹅天下无敌','把我也同化了吧','111111','这只企鹅好抽象'];
 
 function startMock(reason){
   if(mockStarted)return; mockStarted=true; serverMode=false;
   addDanmaku('系统',reason);
-  addDanmaku('系统','欢迎来到RingRing的直播间,点左上角 ▶ 开始直播~');
+  addDanmaku('系统','欢迎来到凑企鹅的直播间,点左上角 ▶ 开始直播~');
 }
 
 function botLoop(){
@@ -932,7 +997,7 @@ async function mockPump(){
   browserSpeak(text,()=>{ttsDone=true;finish();});
   for(let i=0;i<text.length;i++){subtitleAppend(text[i]);await sleep(55);}
   typeDone=true;finish();
-  addDanmaku('RingRing',`[${emotion}] ${text} (回复 @${user})`,'reply');
+  addDanmaku('凑企鹅',`[${emotion}] ${text} (回复 @${user})`,'reply');
   memorizeLocal(user,msg,text,emotion);
 }
 
@@ -981,6 +1046,10 @@ $('liveBtn').onclick=()=>{
   }
 };
 $('dmSend').onclick=sendManual;
+// 一键梗弹幕:懂梗老粉式的抽象互动,点一下直接以弹幕发出
+const PRESET_DM=['你是谁呀','咕咕嘎嘎!','偷石头!','唱《我从南极来》','点首《抠屁股》','曼波大战凑企鹅','康神开播了','把我同化了吧'];
+$('dmPresets').innerHTML=PRESET_DM.map(t=>`<button class="pchip">${esc(t)}</button>`).join('');
+$('dmPresets').querySelectorAll('.pchip').forEach((b,i)=>b.onclick=()=>{$('myAction').value='danmaku';$('dmInput').value=PRESET_DM[i];sendManual();});
 $('dmInput').addEventListener('keydown',e=>{if(e.key==='Enter')sendManual()});
 $('botSwitch').addEventListener('change',()=>{
   if(serverMode&&ws&&ws.readyState===1) ws.send(JSON.stringify({type:'bot_switch',on:$('botSwitch').checked}));
@@ -1144,6 +1213,10 @@ function saveSettings(){
   }
   const t=$('toast');t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1500);
 }
+
+/* ════════ 音频解锁提示条:挂起时浮出,点一下(真实手势)解锁 ════════ */
+$('audioGate').onclick=()=>{ try{pcm.ensure();}catch(e){} };
+setInterval(()=>{ const g=$('audioGate'); if(g) g.style.display=(pcm.ctx&&pcm.ctx.state==='suspended')?'flex':'none'; },700);
 
 /* ════════ 启动 ════════ */
 if('speechSynthesis' in window)speechSynthesis.getVoices();

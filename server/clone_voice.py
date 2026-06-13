@@ -1,4 +1,4 @@
-"""声音复刻:用 moli_daily.wav 在 CosyVoice3 上克隆音色,voice_id 写入 voice_id.txt
+"""声音复刻:用 gugugaga.wav 在 CosyVoice3 上克隆音色,voice_id 写入 voice_id.txt
 用法:
   python clone_voice.py              # 自动:临时上传本地 wav → 复刻
   python clone_voice.py <公网URL>     # 手动:直接用公网音频 URL 复刻
@@ -16,9 +16,9 @@ import httpx
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT.parent
-AUDIO = ROOT / "moli_daily.wav"
+AUDIO = ROOT / "gugugaga.wav"
 TARGET_MODEL = "cosyvoice-v3-flash"
-PREFIX = "ringring"
+PREFIX = "gugugaga"
 
 def load_key():
     f = BASE / "api key"
@@ -41,7 +41,7 @@ def temp_upload() -> str:
                    params={"action": "getPolicy", "model": "voice-enrollment"}, headers=H)
     r.raise_for_status()
     p = r.json()["data"]
-    key = f"{p['upload_dir']}/moli_daily.wav"
+    key = f"{p['upload_dir']}/{AUDIO.name}"
     form = {
         "OSSAccessKeyId": p["oss_access_key_id"],
         "Signature": p["signature"],
@@ -53,7 +53,7 @@ def temp_upload() -> str:
     }
     with open(AUDIO, "rb") as f:
         r2 = client.post(p["upload_host"], data=form,
-                         files={"file": ("moli_daily.wav", f, "audio/wav")})
+                         files={"file": (AUDIO.name, f, "audio/wav")})
     r2.raise_for_status()
     return f"oss://{key}"
 

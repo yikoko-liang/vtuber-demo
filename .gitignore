@@ -3,5 +3,8 @@ keys.env
 .DS_Store
 server/.venv/
 server/memory.db
+server/memory.db.bak_*
 server/__pycache__/
 *.pyc
+Hiyori_backup/
+/gugugaga.WAV

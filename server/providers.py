@@ -26,7 +26,7 @@ class DeepSeekLLM:
             http_client=httpx.AsyncClient(trust_env=False,
                                           timeout=httpx.Timeout(30.0, connect=10.0)))
 
-    async def stream_chat(self, messages, max_tokens=96, temperature=0.75):
+    async def stream_chat(self, messages, max_tokens=80, temperature=0.8):
         """流式输出文本增量。thinking 关闭, 直出回答。"""
         stream = await self.client.chat.completions.create(
             model=self.model,
