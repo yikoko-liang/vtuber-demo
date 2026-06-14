@@ -8,6 +8,8 @@ import json
 import os
 import random
 import re
+import shutil
+import sqlite3
 import time
 from pathlib import Path
 
@@ -121,8 +123,43 @@ def tier_of(user: str) -> str:
             users[user] = "topn" if r < 0.08 else ("iron" if r < 0.33 else "new")
     return users[user]
 
-memory = MemoryStore(str(ROOT / "memory.db"), llm, embedder,
+# ---------- 记忆存档(多套 memory.db 可切换) ----------
+MEM_DIR = ROOT / "memories"
+MEM_DIR.mkdir(exist_ok=True)
+DEFAULT_PROFILE = "默认"
+
+
+def _safe_profile(name: str) -> str:
+    """存档名做文件名白名单清洗(中英文/数字/空格/横线下划线)。"""
+    name = re.sub(r"[^\w一-龥 \-]", "", str(name or "")).strip()
+    return name[:24]
+
+
+def profile_path(name: str) -> Path:
+    return MEM_DIR / f"{name}.db"
+
+
+# 旧版单库 memory.db 迁移为「默认」存档
+_legacy_db = ROOT / "memory.db"
+if _legacy_db.exists() and not profile_path(DEFAULT_PROFILE).exists():
+    shutil.copy(_legacy_db, profile_path(DEFAULT_PROFILE))
+
+ACTIVE_PROFILE = DEFAULT_PROFILE
+memory = MemoryStore(str(profile_path(DEFAULT_PROFILE)), llm, embedder,
                      on_event=lambda p: broadcast(p))
+
+
+def _profiles_list():
+    out = []
+    for p in sorted(MEM_DIR.glob("*.db")):
+        try:
+            c = sqlite3.connect(str(p))
+            n = c.execute("SELECT COUNT(*) FROM nodes WHERE status='active' AND id!='root'").fetchone()[0]
+            c.close()
+        except Exception:
+            n = 0
+        out.append({"name": p.stem, "count": n, "active": p.stem == ACTIVE_PROFILE})
+    return out
 
 async def broadcast(payload: dict):
     dead = []
@@ -750,6 +787,59 @@ async def avatar():
 @app.get("/api/memory/graph")
 async def api_graph():
     return JSONResponse(memory.graph_json())
+
+
+@app.get("/api/memory/profiles")
+async def api_profiles():
+    return JSONResponse({"active": ACTIVE_PROFILE, "profiles": _profiles_list()})
+
+
+@app.post("/api/memory/switch")
+async def api_memory_switch(name: str):
+    """切换(或新建并切换到)记忆存档。不存在的名字会自动建库并灌种子。"""
+    global memory, ACTIVE_PROFILE
+    name = _safe_profile(name)
+    if not name:
+        return JSONResponse({"ok": False, "error": "存档名不能为空"}, status_code=400)
+    if name == ACTIVE_PROFILE:
+        return JSONResponse({"ok": True, "active": name, "created": False})
+    created = not profile_path(name).exists()
+    new_store = MemoryStore(str(profile_path(name)), llm, embedder,
+                            on_event=lambda p: broadcast(p))
+    old_store = memory
+    memory, ACTIVE_PROFILE = new_store, name
+    try:
+        old_store.close()
+    except Exception:
+        pass
+    await memory.ensure_embeddings()
+    await broadcast({"type": "memory_profile", "active": ACTIVE_PROFILE, "profiles": _profiles_list()})
+    await broadcast({"type": "memory_event", "new": False, "profile": ACTIVE_PROFILE,
+                     "graph": memory.graph_json()})
+    return JSONResponse({"ok": True, "active": name, "created": created})
+
+
+@app.post("/api/memory/clear")
+async def api_memory_clear(reseed: int = 0):
+    """清空当前存档。reseed=1 恢复演示种子,否则清成空记忆(仅保留本体节点)。"""
+    memory.clear_all(reseed=bool(reseed))
+    await memory.ensure_embeddings()
+    await broadcast({"type": "memory_profile", "active": ACTIVE_PROFILE, "profiles": _profiles_list()})
+    await broadcast({"type": "memory_event", "new": False, "profile": ACTIVE_PROFILE,
+                     "graph": memory.graph_json()})
+    return JSONResponse({"ok": True, "reseed": bool(reseed)})
+
+
+@app.post("/api/memory/profile/delete")
+async def api_memory_profile_delete(name: str):
+    name = _safe_profile(name)
+    if name == ACTIVE_PROFILE:
+        return JSONResponse({"ok": False, "error": "不能删除当前使用中的存档"}, status_code=400)
+    p = profile_path(name)
+    if p.exists():
+        p.unlink()
+    await broadcast({"type": "memory_profile", "active": ACTIVE_PROFILE, "profiles": _profiles_list()})
+    return JSONResponse({"ok": True})
 
 # ---- Live2D 模型托管:把模型文件夹放到 vtuber/live2d_model/ 即自动启用 ----
 L2D_DIR = BASE / "live2d_model"

@@ -92,19 +92,43 @@ class MemoryStore:
         CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, node_id TEXT);
         """)
         if not c.execute("SELECT 1 FROM nodes LIMIT 1").fetchone():
+            self._seed()
+
+    def _seed(self):
+        """灌入种子记忆(凑企鹅本体 + 几条预设事件)。"""
+        c = self.conn
+        t = now_iso()
+        for nid, typ, title, summary, imp in SEED_NODES:
+            c.execute("INSERT OR IGNORE INTO nodes(id,type,title,summary,importance,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                      (nid, typ, title, summary, imp, t, t))
+        for s, d, rel in SEED_EDGES:
+            c.execute("INSERT OR IGNORE INTO edges(src,dst,relation) VALUES(?,?,?)", (s, d, rel))
+        for eid, ds in SEED_DIALOGUES.items():
+            for ts, user, ask, ans in ds:
+                c.execute("INSERT INTO dialogues(event_id,ts,user,ask,answer) VALUES(?,?,?,?,?)",
+                          (eid, ts, user, ask, ans))
+        for a, nid in SEED_ALIASES.items():
+            c.execute("INSERT OR IGNORE INTO aliases(alias,node_id) VALUES(?,?)", (a, nid))
+        c.commit()
+
+    def clear_all(self, reseed=False):
+        """清空当前存档的全部记忆。reseed=True 恢复演示种子,否则只保留本体 root 节点(空记忆)。"""
+        self.buffer = []
+        c = self.conn
+        c.executescript("DELETE FROM nodes; DELETE FROM edges; DELETE FROM dialogues; DELETE FROM aliases;")
+        if reseed:
+            self._seed()
+        else:
             t = now_iso()
-            for nid, typ, title, summary, imp in SEED_NODES:
-                c.execute("INSERT INTO nodes(id,type,title,summary,importance,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-                          (nid, typ, title, summary, imp, t, t))
-            for s, d, rel in SEED_EDGES:
-                c.execute("INSERT INTO edges(src,dst,relation) VALUES(?,?,?)", (s, d, rel))
-            for eid, ds in SEED_DIALOGUES.items():
-                for ts, user, ask, ans in ds:
-                    c.execute("INSERT INTO dialogues(event_id,ts,user,ask,answer) VALUES(?,?,?,?,?)",
-                              (eid, ts, user, ask, ans))
-            for a, nid in SEED_ALIASES.items():
-                c.execute("INSERT INTO aliases(alias,node_id) VALUES(?,?)", (a, nid))
-            c.commit()
+            c.execute("INSERT INTO nodes(id,type,title,summary,importance,created_at,updated_at) "
+                      "VALUES('root','root','凑企鹅','主播本体节点,所有记忆由此展开。',1.0,?,?)", (t, t))
+        c.commit()
+
+    def close(self):
+        try:
+            self.conn.close()
+        except Exception:
+            pass
 
     async def ensure_embeddings(self):
         """启动时为缺向量的节点补 embedding(网络失败则跳过,检索降级关键词)。"""

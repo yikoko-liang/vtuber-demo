@@ -153,6 +153,17 @@
   .mem-side{width:360px;background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column;flex-shrink:0}
   .mem-side .head{padding:20px 22px 14px}
   .mem-side .head h3{font-size:16px;font-weight:700}
+  /* 记忆存档工具条 */
+  .mem-toolbar{padding:14px 18px;border-bottom:1px solid var(--line);background:var(--wash)}
+  .mem-toolbar .lbl{font-size:11px;letter-spacing:.08em;color:var(--ink-soft);margin-bottom:7px;font-weight:600}
+  .mem-prof-row{display:flex;gap:7px}
+  .mem-prof-row select{flex:1;font-family:inherit;font-size:13px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
+  .mem-prof-row button,.mem-actions button{font-family:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink-soft);border-radius:10px;cursor:pointer;transition:all .2s var(--ease)}
+  .mem-prof-row button{width:34px;font-size:17px;line-height:1;flex-shrink:0}
+  .mem-prof-row button:hover,.mem-actions button:hover{border-color:var(--lav);color:var(--lav-deep)}
+  .mem-actions{display:flex;gap:7px;margin-top:9px}
+  .mem-actions button{flex:1;font-size:12px;padding:7px 4px}
+  .mem-actions button.danger:hover{border-color:var(--blush-deep);color:var(--blush-deep);background:oklch(96% 0.03 355)}
   .mem-side .head .tags{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
   .tag{font-size:11px;padding:3px 12px;border-radius:99px;background:var(--wash);color:var(--ink-soft)}
   .mem-side .summary{padding:0 22px 16px;font-size:13px;color:var(--ink-soft);line-height:1.8;border-bottom:1px solid var(--line)}
@@ -304,6 +315,18 @@
   <canvas id="graphCanvas"></canvas>
   <div class="mem-legend" id="memLegend"></div>
   <div class="mem-side">
+    <div class="mem-toolbar">
+      <div class="lbl">记忆存档</div>
+      <div class="mem-prof-row">
+        <select id="memProfile"></select>
+        <button id="memNewProf" title="新建存档">＋</button>
+      </div>
+      <div class="mem-actions">
+        <button id="memClear" class="danger">清空当前</button>
+        <button id="memReseed">恢复演示</button>
+        <button id="memDelProf">删除存档</button>
+      </div>
+    </div>
     <div class="head">
       <h3 id="memTitle">点击节点查看记忆</h3>
       <div class="tags" id="memTags"></div>
@@ -705,6 +728,62 @@ async function loadGraphFromServer(){
   }catch(e){}
 }
 
+/* ════════ 记忆存档:切换 / 新建 / 清空 / 删除 ════════ */
+function renderProfiles(active,profiles){
+  const sel=$('memProfile');if(!sel)return;
+  sel.innerHTML=profiles.map(p=>
+    `<option value="${esc(p.name)}"${p.name===active?' selected':''}>${esc(p.name)}(${p.count}条)</option>`).join('');
+}
+async function loadProfiles(){
+  if(!serverMode)return;
+  try{
+    const r=await fetch('api/memory/profiles');
+    const j=await r.json();
+    renderProfiles(j.active,j.profiles);
+  }catch(e){}
+}
+async function switchProfile(name){
+  if(!serverMode||!name)return;
+  try{
+    const r=await fetch('api/memory/switch?name='+encodeURIComponent(name),{method:'POST'});
+    const j=await r.json();
+    if(!j.ok){addDanmaku('系统','切换失败:'+(j.error||''));await loadProfiles();return;}
+    addDanmaku('系统',(j.created?'🆕 新存档已创建并切换:':'🔄 已切换记忆存档:')+name);
+  }catch(e){addDanmaku('系统','切换存档出错');}
+}
+async function clearMemory(reseed){
+  if(!serverMode)return;
+  const msg=reseed?'确定把当前存档恢复为演示种子记忆?现有记忆将被覆盖。'
+                  :'确定清空当前存档的全部记忆?此操作不可撤销。';
+  if(!confirm(msg))return;
+  try{
+    const r=await fetch('api/memory/clear'+(reseed?'?reseed=1':''),{method:'POST'});
+    const j=await r.json();
+    if(j.ok)addDanmaku('系统',reseed?'🌱 已恢复演示种子记忆':'🧹 当前存档记忆已清空');
+  }catch(e){addDanmaku('系统','清空记忆出错');}
+}
+function bindMemoryControls(){
+  const sel=$('memProfile');if(!sel)return;
+  sel.onchange=e=>switchProfile(e.target.value);
+  $('memNewProf').onclick=()=>{
+    const name=(prompt('新建记忆存档名称(留空取消):')||'').trim();
+    if(name)switchProfile(name);
+  };
+  $('memClear').onclick=()=>clearMemory(false);
+  $('memReseed').onclick=()=>clearMemory(true);
+  $('memDelProf').onclick=async()=>{
+    const cur=$('memProfile').value;
+    if(!confirm(`确定删除存档「${cur}」?\n(不能删除当前正在使用的存档)`))return;
+    try{
+      const r=await fetch('api/memory/profile/delete?name='+encodeURIComponent(cur),{method:'POST'});
+      const j=await r.json();
+      if(!j.ok){addDanmaku('系统','删除失败:'+(j.error||''));}
+      else{addDanmaku('系统','🗑 已删除存档:'+cur);await loadProfiles();}
+    }catch(e){addDanmaku('系统','删除存档出错');}
+  };
+}
+bindMemoryControls();
+
 /* ════════ 直播间 UI ════════ */
 let state='idle',noteTimer=null;
 function setState(s){
@@ -829,6 +908,7 @@ function connectWS(){
     dbgPush('前端','WebSocket 已连接');
     addDanmaku('系统','已连接后端,正在检查 LLM / TTS 接口状态…');
     loadGraphFromServer();
+    loadProfiles();
   };
   ws.onerror=()=>{};
   ws.onclose=()=>{ $('dbgConn').textContent='WS: 已断开';
@@ -940,6 +1020,9 @@ function connectWS(){
         memory=m.graph;
         if(graphActive){ initGraph(); }
         addDanmaku('系统', (m.new?'🧠 新记忆已写入图谱':'🧠 记忆已合并更新'));
+        break;
+      case 'memory_profile':
+        renderProfiles(m.active,m.profiles);
         break;
     }
   };
@@ -1179,7 +1262,7 @@ document.querySelectorAll('nav button').forEach(btn=>{
     $('page-'+btn.dataset.page).classList.add('active');
     if(btn.dataset.page==='memory'){
       resizeCanvas();
-      if(serverMode)loadGraphFromServer();
+      if(serverMode){loadGraphFromServer();loadProfiles();}
       initGraph();
       graphActive=true;tickGraph();
     }else graphActive=false;
