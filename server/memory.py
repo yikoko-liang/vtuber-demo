@@ -17,6 +17,10 @@ HALF_LIFE_DAYS = 14
 MERGE_TH = 0.62          # text-embedding-v4 余弦,事件去重阈值
 TOP_K = 4
 BUFFER_ROUNDS = 4
+SIM_FLOOR = 0.42         # 向量召回最低相似度(低于此且无图命中则不召回)
+MAX_INGEST_RETRY = 3     # 抽取失败重试次数(防对话批次丢失)
+CONSOLIDATE_IDLE_DAYS = 21   # 闲置多久的低价值记忆可被归档
+CONSOLIDATE_ARCHIVE_TH = 0.35
 
 EXTRACT_SYSTEM = """你是直播记忆整理员。从主播与观众的对话中抽取"值得长期记住"的事件。
 标准:涉及具体人物(观众昵称)、约定、喜好、重要事实、名场面。纯寒暄/刷屏/无信息量则跳过。
@@ -69,6 +73,8 @@ class MemoryStore:
         self.embedder = embedder
         self.on_event = on_event          # async callback(payload) -> 推送给前端
         self.buffer = []                  # [{user,msg,reply,t}]
+        self._vec_cache = {}              # node_id -> 解析后的向量(免去每次 json.loads)
+        self._emb_running = False         # ensure_embeddings 并发去重标记
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._lock = asyncio.Lock()
@@ -90,6 +96,8 @@ class MemoryStore:
           id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT, ts TEXT,
           user TEXT, ask TEXT, answer TEXT);
         CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, node_id TEXT);
+        CREATE INDEX IF NOT EXISTS idx_dlg_event ON dialogues(event_id);
+        CREATE INDEX IF NOT EXISTS idx_nodes_status ON nodes(status);
         """)
         if not c.execute("SELECT 1 FROM nodes LIMIT 1").fetchone():
             self._seed()
@@ -114,6 +122,7 @@ class MemoryStore:
     def clear_all(self, reseed=False):
         """清空当前存档的全部记忆。reseed=True 恢复演示种子,否则只保留本体 root 节点(空记忆)。"""
         self.buffer = []
+        self._vec_cache.clear()
         c = self.conn
         c.executescript("DELETE FROM nodes; DELETE FROM edges; DELETE FROM dialogues; DELETE FROM aliases;")
         if reseed:
@@ -130,17 +139,68 @@ class MemoryStore:
         except Exception:
             pass
 
+    def consolidate(self, idle_days=CONSOLIDATE_IDLE_DAYS, archive_th=CONSOLIDATE_ARCHIVE_TH):
+        """记忆固化:重要度随闲置时间缓慢回落,长期闲置+低价值+几乎没被回忆的记忆归档(软删除)。
+        约定(promise)与本体 root 不衰减、不归档。返回归档条数。"""
+        now = time.time()
+        c = self.conn
+        archived = 0
+        for r in c.execute("SELECT id,type,importance,updated_at,access_count "
+                           "FROM nodes WHERE status='active' AND id!='root'"):
+            if r["type"] == "promise":
+                continue
+            age = self._age_days(r["updated_at"], now)
+            # 缓慢衰减(半衰期约 56 天),与查询时的 fresh 不同:这是落库的长期遗忘
+            decayed = max(0.05, round(r["importance"] * math.exp(-age / (HALF_LIFE_DAYS * 4)), 4))
+            if decayed < r["importance"]:
+                c.execute("UPDATE nodes SET importance=? WHERE id=?", (decayed, r["id"]))
+            if age > idle_days and decayed < archive_th and (r["access_count"] or 0) < 2:
+                c.execute("UPDATE nodes SET status='archived' WHERE id=?", (r["id"],))
+                self._vec_cache.pop(r["id"], None)
+                archived += 1
+        c.commit()
+        return archived
+
+    # ---------- 小工具 ----------
+    @staticmethod
+    def _age_days(ts, now):
+        """节点年龄(天)。时间解析失败按"最旧"处理,避免坏数据被当成最新而过度加权。"""
+        try:
+            return max(0.0, (now - datetime.fromisoformat(ts).timestamp()) / 86400)
+        except Exception:
+            return 9999.0
+
+    def _vec(self, nid, emb_json):
+        """取节点向量:命中内存缓存则免去 json.loads(检索热路径上重复解析很费)。"""
+        if not emb_json:
+            return None
+        v = self._vec_cache.get(nid)
+        if v is None:
+            try:
+                v = json.loads(emb_json)
+            except Exception:
+                return None
+            self._vec_cache[nid] = v
+        return v
+
     async def ensure_embeddings(self):
-        """启动时为缺向量的节点补 embedding(网络失败则跳过,检索降级关键词)。"""
+        """为缺向量的节点补 embedding(网络失败则跳过,检索降级关键词)。并发调用自动去重。"""
+        if self._emb_running:
+            return
         rows = self.conn.execute("SELECT id,title,summary FROM nodes WHERE embedding IS NULL AND id!='root'").fetchall()
         if not rows:
             return
-        vecs = await self.embedder.embed([f"{r['title']}:{r['summary']}" for r in rows])
-        if not vecs:
-            return
-        for r, v in zip(rows, vecs):
-            self.conn.execute("UPDATE nodes SET embedding=? WHERE id=?", (json.dumps(v), r["id"]))
-        self.conn.commit()
+        self._emb_running = True
+        try:
+            vecs = await self.embedder.embed([f"{r['title']}:{r['summary']}" for r in rows])
+            if not vecs:
+                return
+            for r, v in zip(rows, vecs):
+                self.conn.execute("UPDATE nodes SET embedding=? WHERE id=?", (json.dumps(v), r["id"]))
+                self._vec_cache[r["id"]] = v
+            self.conn.commit()
+        finally:
+            self._emb_running = False
 
     # ---------- 对外查询(可视化 API) ----------
     def graph_json(self):
@@ -168,15 +228,21 @@ class MemoryStore:
             "SELECT * FROM nodes WHERE status='active' AND id!='root'").fetchall()
         if not rows:
             return ""
-        # A. 向量召回
+        # A. 向量召回(用缓存向量,避免每个节点重复 json.loads)
         sims = {}
-        qv = None
+        missing_vec = False
         vecs = await self.embedder.embed([query])
         if vecs:
             qv = vecs[0]
             for r in rows:
-                if r["embedding"]:
-                    sims[r["id"]] = cosine(qv, json.loads(r["embedding"]))
+                rv = self._vec(r["id"], r["embedding"])
+                if rv:
+                    sims[r["id"]] = cosine(qv, rv)
+                elif not r["embedding"]:
+                    missing_vec = True
+        # 有节点缺向量(此前 embed 失败)→ 后台惰性补,不阻塞本次检索
+        if missing_vec:
+            asyncio.create_task(self.ensure_embeddings())
         # B. 实体/关键词召回(别名表 + 标题包含,精确零延迟)
         seeds = set()
         for a in self.conn.execute("SELECT * FROM aliases"):
@@ -201,15 +267,13 @@ class MemoryStore:
         for r in rows:
             sim = sims.get(r["id"], 0.0)
             gb = 1.0 if r["id"] in seeds else (0.5 if r["id"] in hop else 0.0)
-            if sim < 0.42 and gb == 0:   # 阈值调高:只召回真正相关的记忆,避免无关旧事被硬塞进每条回复
+            if sim < SIM_FLOOR and gb == 0:   # 只召回真正相关的记忆,避免无关旧事被硬塞进每条回复
                 continue
-            try:
-                age_days = (now - datetime.fromisoformat(r["updated_at"]).timestamp()) / 86400
-            except Exception:
-                age_days = 0
+            age_days = self._age_days(r["updated_at"], now)
             fresh = 1.0 if (r["type"] == "promise" and r["status"] == "active") \
                 else math.exp(-age_days / HALF_LIFE_DAYS)
-            score = 0.5 * sim + 0.2 * r["importance"] + 0.2 * fresh + 0.1 * gb
+            pop = min(1.0, (r["access_count"] or 0) / 5.0)   # 常被回忆的记忆更易再次召回
+            score = 0.45 * sim + 0.2 * r["importance"] + 0.15 * fresh + 0.1 * gb + 0.1 * pop
             scored.append((score, sim, r))
         scored.sort(key=lambda x: -x[0])
         top = scored[:TOP_K]
@@ -246,12 +310,21 @@ class MemoryStore:
         batch, self.buffer = self.buffer[:], []
         asyncio.create_task(self._ingest(batch))
 
-    async def _ingest(self, batch):
+    async def _ingest(self, batch, attempt=1):
         async with self._lock:
             try:
                 await self._ingest_inner(batch)
             except Exception as e:
-                print("[memory] ingest error:", e)
+                print(f"[memory] ingest error (第{attempt}次):", e)
+                if attempt < MAX_INGEST_RETRY:
+                    # 抽取失败(LLM 超时/非 JSON 等)→ 退避重试,避免这批对话被直接丢弃
+                    asyncio.create_task(self._retry_ingest(batch, attempt + 1))
+                else:
+                    print(f"[memory] 放弃抽取,丢弃 {len(batch)} 轮对话")
+
+    async def _retry_ingest(self, batch, attempt):
+        await asyncio.sleep(2 * (attempt - 1))   # 退避:2s、4s
+        await self._ingest(batch, attempt)
 
     async def _ingest_inner(self, batch):
         transcript = "\n".join(
@@ -262,29 +335,46 @@ class MemoryStore:
             f"已知实体别名表: {aliases}\n\n对话记录:\n{transcript}")
         if result.get("skip") or not result.get("events"):
             return
+        # 先过滤出标题/摘要齐全的事件,再一次性批量取 embedding(原本逐条调用 = N 次网络往返)
+        valid, texts = [], []
         for ev in result["events"][:3]:
-            await self._upsert_event(ev, batch)
+            title = str(ev.get("title", ""))[:20]
+            summary = str(ev.get("summary", ""))[:80]
+            if title and summary:
+                valid.append((ev, title, summary))
+                texts.append(f"{title}:{summary}")
+        if not valid:
+            return
+        vecs = await self.embedder.embed(texts) or [None] * len(valid)
+        for (ev, title, summary), vec in zip(valid, vecs):
+            await self._upsert_event(ev, batch, title, summary, vec)
 
-    async def _upsert_event(self, ev, batch):
-        title = str(ev.get("title", ""))[:20]
-        summary = str(ev.get("summary", ""))[:80]
+    async def _upsert_event(self, ev, batch, title, summary, vec):
         etype = ev.get("type", "event")
         if etype not in ("event", "promise", "preference", "fan"):
             etype = "event"
         imp = min(1.0, max(0.0, float(ev.get("importance", 0.5))))
-        if not title or not summary:
-            return
-        vec = None
-        vecs = await self.embedder.embed([f"{title}:{summary}"])
-        if vecs:
-            vec = vecs[0]
-        # 去重合并:与已有事件向量相似则合并
+        ents = {str(e).strip() for e in (ev.get("entities") or []) if str(e).strip()}
+        # 去重合并:取相似度最高、且实体有交集的已有事件(避免合并错对象 / 把不同观众并到一起)
         target_id = None
         if vec:
-            for r in self.conn.execute("SELECT id,embedding FROM nodes WHERE status='active' AND id!='root'"):
-                if r["embedding"] and cosine(vec, json.loads(r["embedding"])) >= MERGE_TH:
-                    target_id = r["id"]
-                    break
+            alias_map = {}
+            for a in self.conn.execute("SELECT alias,node_id FROM aliases"):
+                alias_map.setdefault(a["node_id"], set()).add(a["alias"])
+            best_sim = MERGE_TH
+            for r in self.conn.execute(
+                    "SELECT id,title,summary,embedding FROM nodes WHERE status='active' AND id!='root'"):
+                rv = self._vec(r["id"], r["embedding"])
+                if not rv:
+                    continue
+                sim = cosine(vec, rv)
+                if sim < best_sim:
+                    continue
+                if ents:   # 有实体信息时要求交集(别名命中或标题/摘要包含),无则放宽为纯向量合并
+                    text = (r["title"] or "") + (r["summary"] or "")
+                    if not (ents & alias_map.get(r["id"], set())) and not any(e in text for e in ents):
+                        continue
+                target_id, best_sim = r["id"], sim
         t = now_iso()
         if target_id:
             self.conn.execute(
@@ -297,6 +387,8 @@ class MemoryStore:
                 "INSERT INTO nodes(id,type,title,summary,importance,created_at,updated_at,embedding) "
                 "VALUES(?,?,?,?,?,?,?,?)",
                 (nid, etype, title, summary, imp, t, t, json.dumps(vec) if vec else None))
+            if vec:
+                self._vec_cache[nid] = vec
             self.conn.execute(
                 "INSERT OR IGNORE INTO edges(src,dst,relation) VALUES('root',?,?)",
                 (nid, {"promise": "约定", "preference": "设定", "fan": "老粉"}.get(etype, "事件")))

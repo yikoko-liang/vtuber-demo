@@ -830,6 +830,15 @@ async def api_memory_clear(reseed: int = 0):
     return JSONResponse({"ok": True, "reseed": bool(reseed)})
 
 
+@app.post("/api/memory/consolidate")
+async def api_memory_consolidate():
+    """手动触发记忆固化(衰减重要度 + 归档陈旧低价值记忆)。"""
+    archived = memory.consolidate()
+    await broadcast({"type": "memory_event", "new": False, "profile": ACTIVE_PROFILE,
+                     "graph": memory.graph_json()})
+    return JSONResponse({"ok": True, "archived": archived})
+
+
 @app.post("/api/memory/profile/delete")
 async def api_memory_profile_delete(name: str):
     name = _safe_profile(name)
@@ -935,6 +944,7 @@ async def startup():
     asyncio.create_task(bot_loop())
     asyncio.create_task(idle_loop())
     asyncio.create_task(memory.ensure_embeddings())
+    memory.consolidate()                      # 启动做一次记忆固化(衰减+归档陈旧低价值记忆)
     asyncio.create_task(check_providers())   # 启动即预热健康检查缓存
 
 if __name__ == "__main__":
