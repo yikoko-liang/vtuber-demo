@@ -193,6 +193,55 @@ def dbg_bg(step, detail="", ms=None, level="info"):
 SENT_SPLIT = re.compile(r"([。!?!?~…]+)")
 EMO_RE = re.compile(r"^\s*[\[【](开心|惊讶|委屈|害羞|平静)[\]】]\s*")
 
+# ---------- 每日凑企鹅新梗:读 梗子/ 最新 md → 灌入记忆梗库(type='梗')----------
+MEME_DIR = BASE / "梗子"
+_MEME_HEAD = re.compile(r"^#{2,4}\s*\d+[\.、]\s*(.+)$")
+
+def parse_meme_md(text):
+    # 解析每日梗 md:### N. 「梗名」 — 670赞 + 紧随的「解析」文本
+    memes = []; cur = None
+    for ln in text.splitlines():
+        s = ln.strip()
+        m = _MEME_HEAD.match(s)
+        if m:
+            if cur:
+                memes.append(cur)
+            rest = m.group(1).strip()
+            hm = re.search(r"([0-9]+)\s*赞", rest)
+            hot = float(hm.group(1)) if hm else 50.0
+            title = re.split(r"\s*[—\-–]{1,}\s*", rest)[0].strip().strip("「」『』\"' ")[:40]
+            cur = {"title": title, "hot": hot, "summary": ""}
+        elif cur is not None and not cur["summary"]:
+            body = s.lstrip("-*　 ")
+            b2 = body.replace("*", "").strip()
+            if b2.startswith("解析"):
+                cur["summary"] = re.sub(r"^解析\s*[:：]\s*", "", b2)[:120]
+    if cur:
+        memes.append(cur)
+    for x in memes:
+        if not x["summary"]:
+            x["summary"] = x["title"]
+    return memes
+
+async def load_today_memes():
+    # 启动时(及以后定时任务)读取 梗子/ 下最新日期 md,灌入记忆梗库
+    try:
+        if not MEME_DIR.exists():
+            return
+        files = sorted(f for f in MEME_DIR.glob("*.md") if re.match(r"\d{4}-\d{2}-\d{2}", f.name))
+        if not files:
+            return
+        latest = files[-1]
+        memes = parse_meme_md(latest.read_text(encoding="utf-8"))
+        if not memes:
+            return
+        n = memory.ingest_memes(memes)
+        asyncio.create_task(memory.ensure_embeddings())
+        await dbg("梗库", f"载入 {latest.name} 的 {n} 条凑企鹅梗")
+    except Exception as e:
+        print("[meme] load error:", e)
+
+
 # ---------- 预制音频:歌曲 + 口头禅(放在 vtuber/downloaded-audio,经 /audio 提供) ----------
 from urllib.parse import quote
 
@@ -453,6 +502,7 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
     mem_block = await memory.retrieve(mem_query, timeout=1.5)
     await dbg("记忆检索", f"命中{mem_block.count(chr(10))-1}条" if mem_block else "未命中/超时降级",
               (time.time() - t0) * 1000)
+    meme_block = await memory.retrieve_memes(mem_query)
 
     # ② 模块化 Injection 组装 system(Neuro机制:各模块按优先级注入)
     #    0=人设  30=VIP身份  40=场景  50=记忆 —— 数字越大越靠近末尾(越靠近当前输入)
@@ -460,6 +510,8 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
     inj += [x for x in (injections or []) if x and x[1]]
     if mem_block:
         inj.append((50, mem_block))
+    if meme_block:
+        inj.append((48, meme_block))
     system = "\n\n".join(t for _, t in sorted(inj, key=lambda x: x[0]))
     messages = ([{"role": "system", "content": system}]
                 + history[-HISTORY_MAX:]
@@ -638,9 +690,10 @@ async def refill_dm_pool():
     try:
         recent = "、".join(h["content"][:30] for h in history[-4:] if h["role"] == "user") or "刚开播"
         avoid = ("、".join(recent_dm[-12:]) or "无")
+        hot = "、".join(memory.hot_memes(6)) or "无"
         result = await llm.complete_json(
             DM_SYSTEM,
-            f"直播间最近话题: {recent}\n最近已经发过(别重复这些): {avoid}\n生成下一批【尽量不同、不重复】的弹幕 JSON")
+            f"直播间最近话题: {recent}\n最近已经发过(别重复这些): {avoid}\n当下凑企鹅热梗(让其中2-3条弹幕自然玩这些,别全用): {hot}\n生成下一批【尽量不同、不重复】的弹幕 JSON")
         seen = set(recent_dm)
         items = []
         for d in result.get("danmaku", []):
@@ -946,6 +999,7 @@ async def startup():
     asyncio.create_task(memory.ensure_embeddings())
     memory.consolidate()                      # 启动做一次记忆固化(衰减+归档陈旧低价值记忆)
     asyncio.create_task(check_providers())   # 启动即预热健康检查缓存
+    asyncio.create_task(load_today_memes())   # 启动载入今日凑企鹅梗
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)

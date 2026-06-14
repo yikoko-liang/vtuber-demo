@@ -5,6 +5,7 @@
 """
 import asyncio
 import json
+import hashlib
 import math
 import sqlite3
 import time
@@ -216,6 +217,71 @@ class MemoryStore:
                  for e in self.conn.execute("SELECT * FROM edges")]
         return {"nodes": nodes, "links": links}
 
+    # ---------- 梗库:每日凑企鹅新梗(复用同一套 RAG / 衰减归档)----------
+    def ingest_memes(self, memes):
+        # memes: [{"title","summary","hot"(0-100)}] → upsert 成 type='梗' 节点
+        c = self.conn; t = now_iso(); n = 0
+        for m in memes:
+            title = (m.get("title") or "").strip()
+            summ = (m.get("summary") or title).strip()
+            if not title:
+                continue
+            imp = min(1.0, max(0.1, 0.4 + float(m.get("hot", 0)) / 3000.0))
+            nid = "geng_" + hashlib.md5(title.encode("utf-8")).hexdigest()[:10]
+            row = c.execute("SELECT summary FROM nodes WHERE id=?", (nid,)).fetchone()
+            if row:
+                if row["summary"] != summ:   # 摘要变了 → 清空向量等待重嵌
+                    c.execute("UPDATE nodes SET summary=?, importance=MAX(importance,?), updated_at=?, status='active', embedding=NULL WHERE id=?",
+                              (summ, imp, t, nid)); self._vec_cache.pop(nid, None)
+                else:
+                    c.execute("UPDATE nodes SET importance=MAX(importance,?), updated_at=?, status='active' WHERE id=?",
+                              (imp, t, nid))
+            else:
+                c.execute("INSERT INTO nodes(id,type,title,summary,importance,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                          (nid, "梗", title, summ, imp, t, t))
+            n += 1
+        c.commit()
+        return n
+
+    def hot_memes(self, k=6):
+        # 当下最热的梗(热度×新鲜度);给弹幕生成用,不依赖向量
+        now = time.time(); scored = []
+        for r in self.conn.execute("SELECT title,importance,updated_at FROM nodes WHERE status='active' AND type='梗'"):
+            fresh = math.exp(-self._age_days(r["updated_at"], now) / HALF_LIFE_DAYS)
+            scored.append((r["importance"] * (0.4 + 0.6 * fresh), r["title"]))
+        scored.sort(key=lambda x: -x[0])
+        return [title for _, title in scored[:k]]
+
+    async def retrieve_memes(self, query, k=2):
+        # 按当前语境召回 1~2 个能玩的梗(向量+新鲜度+热度);无向量则退化为最热最新
+        rows = self.conn.execute("SELECT id,title,summary,importance,updated_at,embedding FROM nodes WHERE status='active' AND type='梗'").fetchall()
+        if not rows:
+            return ""
+        now = time.time(); sims = {}
+        try:
+            vecs = await self.embedder.embed([query])
+        except Exception:
+            vecs = None
+        if vecs:
+            qv = vecs[0]
+            for r in rows:
+                rv = self._vec(r["id"], r["embedding"])
+                if rv:
+                    sims[r["id"]] = cosine(qv, rv)
+        scored = []
+        for r in rows:
+            fresh = math.exp(-self._age_days(r["updated_at"], now) / HALF_LIFE_DAYS)
+            score = 0.5 * sims.get(r["id"], 0.0) + 0.3 * fresh + 0.2 * r["importance"]
+            scored.append((score, r))
+        scored.sort(key=lambda x: -x[0])
+        picks = [r for _, r in scored[:k]]
+        if not picks:
+            return ""
+        lines = ["【最近大家在玩的凑企鹅梗(应景就自然玩一个,别硬塞、别堆)】"]
+        for r in picks:
+            lines.append(f"- {r['title']}:{r['summary']}")
+        return "\n".join(lines)
+
     # ---------- 读链路 ----------
     async def retrieve(self, query: str, timeout=1.2) -> str:
         try:
@@ -225,7 +291,7 @@ class MemoryStore:
 
     async def _retrieve(self, query: str) -> str:
         rows = self.conn.execute(
-            "SELECT * FROM nodes WHERE status='active' AND id!='root'").fetchall()
+            "SELECT * FROM nodes WHERE status='active' AND id!='root' AND type!='梗'").fetchall()
         if not rows:
             return ""
         # A. 向量召回(用缓存向量,避免每个节点重复 json.loads)

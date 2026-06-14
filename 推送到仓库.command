@@ -22,7 +22,7 @@ EOF
 
 [ -d .git ] || git init -b main 2>/dev/null || git init
 git add -A
-git commit -m "凑企鹅 AI 虚拟主播:抽象人设(认知OS)+ gugugaga企鹅Live2D与克隆音色 + 微动作/情绪联动 + 点歌(粉丝等级响应率/糊弄)+ 口头禅预制音频 + 弹幕去重扩展 + 字幕按回复音频同步 + 音频解锁修复" 2>/dev/null || echo "(没有新改动)"
+git commit -m "梗库:每日凑企鹅新梗经RAG接入(memory type=梗)——人设按语境玩当下梗+弹幕生成提及热梗+启动读梗子/自动灌库;附每日梗数据与对比远端工具" 2>/dev/null || echo "(没有新改动)"
 
 REMOTE="https://git.bilibili.co/liangyihuang/vtuber-demo.git"
 git remote get-url origin >/dev/null 2>&1 && git remote set-url origin "$REMOTE" || git remote add origin "$REMOTE"
