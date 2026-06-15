@@ -226,7 +226,7 @@ class MemoryStore:
             summ = (m.get("summary") or title).strip()
             if not title:
                 continue
-            imp = min(1.0, max(0.1, 0.4 + float(m.get("hot", 0)) / 3000.0))
+            imp = min(0.8, max(0.1, 0.28 + float(m.get("hot", 0)) / 5000.0))  # 降权:基线/上限下调
             nid = "geng_" + hashlib.md5(title.encode("utf-8")).hexdigest()[:10]
             row = c.execute("SELECT summary FROM nodes WHERE id=?", (nid,)).fetchone()
             if row:
@@ -252,7 +252,7 @@ class MemoryStore:
         scored.sort(key=lambda x: -x[0])
         return [title for _, title in scored[:k]]
 
-    async def retrieve_memes(self, query, k=2):
+    async def retrieve_memes(self, query, k=1):
         # 按当前语境召回 1~2 个能玩的梗(向量+新鲜度+热度);无向量则退化为最热最新
         rows = self.conn.execute("SELECT id,title,summary,importance,updated_at,embedding FROM nodes WHERE status='active' AND type='梗'").fetchall()
         if not rows:
@@ -274,7 +274,10 @@ class MemoryStore:
             score = 0.5 * sims.get(r["id"], 0.0) + 0.3 * fresh + 0.2 * r["importance"]
             scored.append((score, r))
         scored.sort(key=lambda x: -x[0])
-        picks = [r for _, r in scored[:k]]
+        # 降权:只有语境与某梗"确有相关"(向量相似度过阈)才注入,最多1条;
+        # 无向量/都不相关则不注入,避免每条回复都按热度新鲜度硬塞梗→"梗大杂烩"。
+        MEME_FLOOR = 0.36
+        picks = [r for _, r in scored[:k] if sims.get(r["id"], 0.0) >= MEME_FLOOR]
         if not picks:
             return ""
         lines = ["【最近大家在玩的凑企鹅梗(应景就自然玩一个,别硬塞、别堆)】"]

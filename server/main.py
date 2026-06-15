@@ -76,7 +76,7 @@ def load_persona():
           "按当下情绪从下面挑【最贴的一个】,雨露均沾别偏科:"
           "平静收尾→'咕咕嘎嘎';生气不满→'咕咕嘎嘎!';极度无语受不了→'咕咕嘎嘎!!!';超激动撒欢(少用)→'咕咕嘎嘎~';"
           "打招呼/得意嘚瑟→'hey';被打/吃瘪/被吓到→'呃啊';单纯卖萌口癖→'嘎嘎滴辣虾'。"
-          "一条回复最多带一个口头禅,优先选最应景的,不要每句都'咕咕嘎嘎~'。"
+          "【频率·重要】大多数回复都【不要】带口头禅,正常说人话即可;只有情绪明显(收尾/生气/激动/被打吃瘪)时,大约每三四条回复才蹦一个,且一条最多一个;严禁每条都'咕咕嘎嘎'。"
     )
 
 PERSONA = load_persona()
@@ -263,11 +263,47 @@ SONG_ALIASES = {  # 弹幕关键词 → 规范名(匹配按长度优先,避免�
 SING_TRIGGER = re.compile(r"唱|点歌|来一?首|整一?首|献唱|歌回")
 SONG_RATE = {"top1": 1.0, "topn": 0.9, "iron": 0.55, "new": 0.25}
 
+SONG_LYRICS = {}   # 规范名 -> 歌词全文(由 转写曲库.command 跑 ASR 写入 song_lyrics.json)
+
+def load_song_lyrics():
+    global SONG_LYRICS
+    f = ROOT / "song_lyrics.json"
+    try:
+        if f.exists():
+            data = json.loads(f.read_text(encoding="utf-8"))
+            SONG_LYRICS = {k: str(v) for k, v in data.items() if k in SONGS and v}
+            print("[song] 已载入歌词:", list(SONG_LYRICS))
+    except Exception as e:
+        print("[song] 歌词加载失败:", repr(e))
+    return SONG_LYRICS
+
+load_song_lyrics()
+
+def _song_norm(s: str) -> str:
+    return re.sub(r"[\s,。!?、,.!?\-—…\"\'《》~～]", "", s or "").lower()
+
+# 强歌名=独特、裸提及即可触发;弱歌名=常用词(天空/犯错等),需带"唱/点歌"才触发,避免误触
+STRONG_SONG_KW = {"我从南极来", "企鹅英文歌", "英文歌", "灵感菇", "抠屁股", "抠pp"}
+
 def detect_song(msg: str):
-    for kw in sorted(SONG_ALIASES, key=len, reverse=True):
-        if kw.lower() in msg.lower():
-            return SONG_ALIASES[kw]
-    return None
+    """返回 (规范名, 命中方式);命中方式∈{'歌名强','歌名弱','歌词'};没命中→(None, None)。"""
+    low = msg.lower()
+    for kw in sorted(SONG_ALIASES, key=len, reverse=True):   # 歌名/别名,长词优先
+        if kw.lower() in low:
+            return SONG_ALIASES[kw], ("歌名强" if kw in STRONG_SONG_KW else "歌名弱")
+    mq = _song_norm(msg)                                     # 歌词片段(双向子串,≥5字防误触)
+    if len(mq) >= 5:
+        for name, lyric in SONG_LYRICS.items():
+            ln = _song_norm(lyric)
+            if not ln:
+                continue
+            if mq in ln:
+                return name, "歌词"
+            for line in re.split(r"[\n,。!?、,.!?]", lyric):
+                ll = _song_norm(line)
+                if len(ll) >= 5 and ll in mq:
+                    return name, "歌词"
+    return None, None
 
 def song_payload(name: str) -> dict:
     rel, dur = SONGS[name]
@@ -434,18 +470,26 @@ async def handle_item(p: dict):
 
     # 点歌:按粉丝等级响应率决定唱/糊弄(榜一100/榜单90/铁粉55/新粉25)
     song = None
-    if event == "danmaku" and user != "系统" and SING_TRIGGER.search(msg):
-        named = detect_song(msg)
-        if named and random.random() < SONG_RATE.get(tier, 0.3):
-            song = named
-            scene = (f"【点歌】{tlabel}{user}点了《{named}》,你答应唱!"
-                     "先用一两句口语化、抽象的话热情答应+报幕(可带上对方身份),然后就准备开唱。"
-                     "千万别把歌词念出来,只说答应的话,短一点。")
-            await dbg("点歌", f"{TIER_INFO[tier]['label']}@{user} → 唱《{named}》")
-        else:
-            scene = ("【点歌】有人想听歌,但你这次不唱。用抽象沙雕的方式巧妙糊弄过去——"
-                     "装傻、转移话题、说'这首忘词了'、反问'你是谁呀',绝对别真的开唱,也别让人难堪。")
-            await dbg("点歌", f"{TIER_INFO[tier]['label']}@{user} → 糊弄({named or '没指定/不会'})")
+    if event == "danmaku" and user != "系统":
+        named, how = detect_song(msg)
+        wants = bool(SING_TRIGGER.search(msg)) or how in ("歌词", "歌名强")   # 明确点歌 / 歌词片段 / 独特歌名
+        if wants:
+            thr = SONG_RATE.get(tier, 0.3)
+            roll = random.random()
+            will_sing = named is not None and roll < thr
+            await dbg("点歌概率", TIER_INFO[tier]["label"] + "@" + user
+                      + " 命中" + (how or "泛点歌")
+                      + ("《" + named + "》" if named else "(未报歌名)")
+                      + " 阈值%.2f 掷%.2f → %s" % (thr, roll, "唱" if will_sing else "糊弄"))
+            if will_sing:
+                song = named
+                via = ("哼到了《%s》的词" % named) if how == "歌词" else ("点了《%s》" % named)
+                scene = ("【点歌】" + tlabel + user + via + ",你答应唱!"
+                         "先用一两句口语化、抽象的话热情答应+报幕(可带上对方身份),然后就准备开唱。"
+                         "千万别把歌词念出来,只说答应的话,短一点。")
+            else:
+                scene = ("【点歌】有人想听歌,但你这次不唱。用抽象沙雕的方式巧妙糊弄过去——"
+                         "装傻、转移话题、说'这首忘词了'、反问'你是谁呀',绝对别真的开唱,也别让人难堪。")
 
     await _generate(
         mem_query=f"{user}: {msg}",
@@ -520,48 +564,81 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
     # ③ LLM 流式 → 分句 → 逐句 TTS 流式(生产者/消费者并行,句序保证)
     sent_q: asyncio.Queue = asyncio.Queue()
 
-    async def tts_worker():
-        seq = 0
+    # 句级并行合成、句序播出:第 N+1 句的握手与第 N 句播放重叠,消除句间空档;
+    # TTS_SEM 限制同时打开的 CosyVoice 连接数,避免触发账号并发/QPS 限流(Throttling)。
+    TTS_SEM = asyncio.Semaphore(3)
+
+    def synth_sentence(s_in, emo):
+        """为一句话起后台合成任务,(口头禅/音频)事件按序写入它自己的队列。"""
+        q: asyncio.Queue = asyncio.Queue()
+        async def run():
+            s2 = re.sub(r"[\[【][^\]】]{1,6}[\]】]", "", s_in).strip()
+            if not s2:
+                await q.put(None); return
+            first_seg = True
+            for seg in segment_sentence(s2):
+                sub = s2 if first_seg else ""
+                first_seg = False
+                if seg[0] == "sfx":
+                    await q.put(("sfx", seg[1], seg[2], sub)); continue
+                txt = seg[1].strip()
+                if not txt:
+                    continue
+                ts = time.time(); first = True
+                try:
+                    async with TTS_SEM:
+                        async for b64 in tts.stream(txt, emo):
+                            if first:
+                                first = False
+                                await q.put(("first", txt[:16], (time.time() - ts) * 1000))
+                            await q.put(("audio", b64, sub))
+                except Exception as e:
+                    await q.put(("err", repr(e), (time.time() - ts) * 1000))
+            await q.put(None)
+        asyncio.create_task(run())
+        return q
+
+    order_q: asyncio.Queue = asyncio.Queue()   # 按句到达顺序排队的「每句事件队列」
+
+    async def sent_reader():
+        # 一拿到句子就并行起合成(由 TTS_SEM 限连接数),emitter 再按序播出
         while True:
             try:
                 item = await asyncio.wait_for(sent_q.get(), 120)   # 防孤儿任务泄漏
             except asyncio.TimeoutError:
-                break
+                item = None
             if item is None:
-                break
-            s, emo = item                       # (句子, 情绪) —— 情绪驱动 TTS 韵律
-            # 剥掉句中混入的情绪标签(如 [温柔]),避免 TTS 把标签念出来/字幕显示标签
-            s = re.sub(r"[\[【][^\]】]{1,6}[\]】]", "", s).strip()
-            if not s:
-                continue
-            # 句内切段:口头禅段 → 预制音频(TTS 不再念它),其余文字 → TTS,顺序衔接
-            # 整句字幕只在第一段显示一次(用 sub 字段;后续段送空串,前端按 lastSent 去重)
-            first_seg = True
-            for seg in segment_sentence(s):
-                sub = s if first_seg else ""
-                first_seg = False
-                if seg[0] == "sfx":
-                    seq += 1
-                    await broadcast({"type": "sfx", "seq": seq, "rid": rid, "url": seg[1],
-                                     "text": sub, "label": seg[2]})
-                    await dbg("口头禅", f"{seg[2]} ← {s[:12]}")
-                    continue
-                txt = seg[1].strip()
-                if not txt:
-                    continue
-                ts = time.time()
-                first = True
-                try:
-                    async for b64 in tts.stream(txt, emo):
+                await order_q.put(None); break
+            order_q.put_nowait(synth_sentence(item[0], item[1]))
+
+    async def tts_worker():
+        seq = 0
+        rd = asyncio.create_task(sent_reader())
+        try:
+            while True:
+                q = await order_q.get()
+                if q is None:
+                    break
+                while True:
+                    ev = await q.get()
+                    if ev is None:
+                        break
+                    if ev[0] == "sfx":
                         seq += 1
-                        if first:
-                            first = False
-                            await dbg("TTS首块", txt[:16], (time.time() - ts) * 1000)
+                        await broadcast({"type": "sfx", "seq": seq, "rid": rid,
+                                         "url": ev[1], "text": ev[3], "label": ev[2]})
+                        await dbg("口头禅", ev[2])
+                    elif ev[0] == "first":
+                        await dbg("TTS首块", ev[1], ev[2])
+                    elif ev[0] == "audio":
+                        seq += 1
                         await broadcast({"type": "audio_chunk", "seq": seq, "rid": rid,
-                                         "data": b64, "text": sub, "sr": 24000})
-                except Exception as e:
-                    print("[tts] error:", repr(e))
-                    await dbg("TTS", f"合成失败: {repr(e)[:80]}", (time.time() - ts) * 1000, level="error")
+                                         "data": ev[1], "text": ev[3], "sr": 24000})
+                    elif ev[0] == "err":
+                        print("[tts] error:", ev[1])
+                        await dbg("TTS", f"合成失败: {ev[1][:80]}", ev[2], level="error")
+        finally:
+            rd.cancel()
         await broadcast({"type": "audio_end", "rid": rid})
 
     tw = asyncio.create_task(tts_worker())
@@ -673,7 +750,7 @@ DM_SYSTEM = """你是直播间观众弹幕模拟器。主播是「凑企鹅」:�
   ② 接主播刚说的话、顺势抛个新话题;
   ③ 日常闲聊(吃了吗/今天干嘛/作业写完没/天气/困不困/上班累不累);
   ④ 突发奇想的抽象问题、脑洞、整活、考主播一个怪问题;
-  ⑤ 点歌、催唱、求才艺;
+  ⑤ 点歌、催唱、求才艺(想触发唱歌就点【具体的歌】,歌名只能从这几首里选:我从南极来/天空/企鹅英文歌/抠屁股/灵感菇/犯错,例:'唱一首灵感菇!'、'求《我从南极来》'、'整首抠屁股呗');
   ⑥ 新梗/外语乱入/颜文字/谐音/刷数字;
   ⑦ 夸、调侃、起哄、玩笑、轻微抬杠。
 - 约1/3是提问(会被翻牌);**12条尽量覆盖不同类型,不要连着好几条同一个梗**;别叫她"RingRing"或"甜妹"。
@@ -681,11 +758,15 @@ DM_SYSTEM = """你是直播间观众弹幕模拟器。主播是「凑企鹅」:�
 
 dm_pool: list[dict] = []
 recent_dm: list[str] = []        # 最近发过的弹幕文本,用于去重防重复
+_dm_refilling = False            # 后台预生成守卫,避免并发重复触发
 FALLBACK_DM = [{"user": "路过的观众", "text": t} for t in
                ["来了来了", "咕咕嘎嘎", "你是谁呀", "偷石头被发现了", "111111"]]
 
 async def refill_dm_pool():
-    global dm_pool
+    global dm_pool, _dm_refilling
+    if _dm_refilling:
+        return
+    _dm_refilling = True
     t0 = time.time()
     try:
         recent = "、".join(h["content"][:30] for h in history[-4:] if h["role"] == "user") or "刚开播"
@@ -693,7 +774,7 @@ async def refill_dm_pool():
         hot = "、".join(memory.hot_memes(6)) or "无"
         result = await llm.complete_json(
             DM_SYSTEM,
-            f"直播间最近话题: {recent}\n最近已经发过(别重复这些): {avoid}\n当下凑企鹅热梗(让其中2-3条弹幕自然玩这些,别全用): {hot}\n生成下一批【尽量不同、不重复】的弹幕 JSON")
+            f"直播间最近话题: {recent}\n最近已经发过(别重复这些): {avoid}\n当下凑企鹅热梗(只让个别1条弹幕偶尔自然带一下就行,大多数弹幕别带梗): {hot}\n生成下一批【尽量不同、不重复】的弹幕 JSON")
         seen = set(recent_dm)
         items = []
         for d in result.get("danmaku", []):
@@ -707,6 +788,8 @@ async def refill_dm_pool():
         print("[dm] refill error:", e)
         await dbg("弹幕生成", f"失败用兜底: {repr(e)[:60]}", (time.time() - t0) * 1000, level="error")
         dm_pool.extend(random.sample(FALLBACK_DM, 3))
+    finally:
+        _dm_refilling = False
 
 bot_enabled = True
 
@@ -742,8 +825,9 @@ async def bot_loop():
                 if random.random() < 0.25:           # 25% 概率产生房间事件
                     await emit_room_event()
                 else:
-                    if len(dm_pool) < 3:
-                        await refill_dm_pool()
+                    # 池子低于阈值就【后台】预生成,不阻塞、不等空,避免卡顿
+                    if len(dm_pool) < 6 and not _dm_refilling:
+                        asyncio.create_task(refill_dm_pool())
                     if dm_pool:
                         d = dm_pool.pop(0)
                         recent_dm.append(d["text"])
