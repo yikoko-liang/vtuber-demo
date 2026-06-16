@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import time
+import traceback
 from pathlib import Path
 
 import uvicorn
@@ -163,7 +164,7 @@ def _profiles_list():
 
 async def broadcast(payload: dict):
     dead = []
-    for ws in clients:
+    for ws in list(clients):
         try:
             await ws.send_text(json.dumps(payload, ensure_ascii=False))
         except Exception:
@@ -437,6 +438,7 @@ async def reply_worker():
             await broadcast({"type": "state", "value": "idle"})
         except Exception as e:
             print("[reply] error:", e)
+            traceback.print_exc()
             await dbg("错误", f"流水线异常: {e}", level="error")
             await broadcast({"type": "reply_error", "msg": str(e)[:200]})
             await broadcast({"type": "state", "value": "idle"})
@@ -633,7 +635,7 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
                     elif ev[0] == "audio":
                         seq += 1
                         await broadcast({"type": "audio_chunk", "seq": seq, "rid": rid,
-                                         "data": ev[1], "text": ev[3], "sr": 24000})
+                                         "data": ev[1], "text": ev[2], "sr": 24000})
                     elif ev[0] == "err":
                         print("[tts] error:", ev[1])
                         await dbg("TTS", f"合成失败: {ev[1][:80]}", ev[2], level="error")
