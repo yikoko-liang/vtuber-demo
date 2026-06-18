@@ -3,3 +3,5 @@ uvicorn[standard]
 httpx
 openai>=1.40
 websockets>=14
+fastembed          # 本地 ONNX 嵌入(bge-small-zh),把网络从检索热路径摘掉;不依赖 torch
+jieba              # 中文分词,混合检索的关键词召回

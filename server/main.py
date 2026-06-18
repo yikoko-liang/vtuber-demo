@@ -633,7 +633,7 @@ async def _generate(mem_query: str, user_content: str, meta: dict, record: tuple
                     elif ev[0] == "audio":
                         seq += 1
                         await broadcast({"type": "audio_chunk", "seq": seq, "rid": rid,
-                                         "data": ev[1], "text": ev[3], "sr": 24000})
+                                         "data": ev[1], "text": ev[2], "sr": 24000})
                     elif ev[0] == "err":
                         print("[tts] error:", ev[1])
                         await dbg("TTS", f"合成失败: {ev[1][:80]}", ev[2], level="error")

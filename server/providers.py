@@ -8,6 +8,7 @@
 import asyncio
 import base64
 import json
+import threading
 import uuid
 
 import httpx
@@ -210,20 +211,68 @@ class CosyVoiceTTS:
 
 
 class Embedder:
-    """DashScope text-embedding-v4,OpenAI 兼容端点。失败返回 None(检索自动降级为关键词)。"""
+    """文本嵌入:本地 fastembed(bge-small-zh) 优先,DashScope 远程兜底。
+    - 本地把网络从检索热路径上摘掉(~10-30ms/CPU),不依赖 torch;首跑联网下一次模型,之后离线。
+    - 本地加载/推理失败 → 自动回退 DashScope text-embedding-v4。
+    - 全部失败返回 None(检索自动降级为纯关键词)。接口签名与旧版一致。
+    注意:本地(512维)与远程(1024维)维度不同,换后端时旧向量需重嵌——由 memory 侧维度自愈处理。"""
 
-    def __init__(self, api_key: str, model: str = "text-embedding-v4"):
+    def __init__(self, api_key: str, model: str = "text-embedding-v4",
+                 local_model: str = "BAAI/bge-small-zh-v1.5", prefer_local: bool = True):
         self.model = model
-        self.client = AsyncOpenAI(
-            api_key=api_key,
-            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-            timeout=15.0,
-            http_client=httpx.AsyncClient(trust_env=False, timeout=15.0),
-        )
+        self.local_model = local_model
+        self.prefer_local = prefer_local
+        self.api_key = api_key
+        self._local = None              # fastembed TextEmbedding 实例
+        self._local_tried = False       # 已尝试加载(失败本会话不再重试,直接走远程)
+        self._lock = threading.Lock()   # 防并发首次加载重复构造
+        self._client = None             # 远程兜底客户端:惰性构建(无 key 则纯本地运行,不报错)
+
+    def _remote(self):
+        if self._client is None:
+            if not self.api_key:        # 没配 DashScope key → 跳过远程兜底
+                return None
+            self._client = AsyncOpenAI(
+                api_key=self.api_key,
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+                timeout=15.0,
+                http_client=httpx.AsyncClient(trust_env=False, timeout=15.0),
+            )
+        return self._client
+
+    def _load_local(self):
+        with self._lock:
+            if self._local_tried:
+                return self._local
+            self._local_tried = True
+            try:
+                from fastembed import TextEmbedding
+                self._local = TextEmbedding(model_name=self.local_model)
+                print(f"[embed] 本地嵌入就绪: {self.local_model}")
+            except Exception as e:
+                print(f"[embed] 本地嵌入不可用,回退 DashScope: {e}")
+                self._local = None
+            return self._local
+
+    def _local_embed_sync(self, texts):
+        # fastembed.embed 返回 numpy 数组生成器 → 统一成 list[list[float]]
+        return [list(map(float, v)) for v in self._local.embed(texts)]
 
     async def embed(self, texts: list[str]) -> list[list[float]] | None:
+        if not texts:
+            return []
+        if self.prefer_local:
+            m = await asyncio.to_thread(self._load_local)
+            if m is not None:
+                try:
+                    return await asyncio.to_thread(self._local_embed_sync, texts)
+                except Exception as e:
+                    print("[embed] 本地嵌入出错,回退 DashScope:", e)
+        client = self._remote()
+        if client is None:
+            return None
         try:
-            resp = await self.client.embeddings.create(model=self.model, input=texts)
+            resp = await client.embeddings.create(model=self.model, input=texts)
             return [d.embedding for d in resp.data]
         except Exception:
             return None
