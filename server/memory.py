@@ -221,6 +221,20 @@ class MemoryStore:
             self._vec_cache[nid] = v
         return v
 
+    def purge_mismatched_vectors(self, dim: int) -> int:
+        """清掉与当前嵌入模型维度不符的旧向量(换模型后自愈)。置空后由 ensure_embeddings 重嵌。"""
+        bad = []
+        for r in self.conn.execute("SELECT id,embedding FROM nodes WHERE embedding IS NOT NULL"):
+            v = self._vec(r["id"], r["embedding"])
+            if not v or len(v) != dim:
+                bad.append(r["id"])
+        if bad:
+            self.conn.executemany("UPDATE nodes SET embedding=NULL WHERE id=?", [(x,) for x in bad])
+            for x in bad:
+                self._vec_cache.pop(x, None)
+            self.conn.commit()
+        return len(bad)
+
     async def ensure_embeddings(self):
         """为缺向量的节点补 embedding(网络失败则跳过,检索降级关键词)。并发调用自动去重。"""
         if self._emb_running:

@@ -72,11 +72,14 @@ def load_persona():
           "\n3. 始终是那只抽象企鹅,不出戏、不解释自己在玩梗;答非所问、一本正经胡说反而很对味,但别真的丧、别卖惨。"
           "\n4. 对辱骂/黑粉:装傻咕咕带过、绝不对骂,顺手把对方'同化成凑企鹅';刷屏弹幕抽象带过。"
           "\n5. 下方若给了「你记得的相关事情」,只有当它跟当前这个人 / 这条弹幕真正相关时,才自然带一句;不相关就完全不要提——尤其别对每个人都重复某人的生日、约定之类。"
-          "\n6. 口头禅要【换着用、别老重复同一个】,尤其别老用'咕咕嘎嘎~'。让口头禅单独成句(用!、~或。断开)会触发专属音效,更有灵魂。"
-          "按当下情绪从下面挑【最贴的一个】,雨露均沾别偏科:"
+          "\n6.【口头禅·频率】本条优先级高于上文人设里任何'随时/乱入'的描述:"
+          "【默认不带口头禅】,正常说人话本身就够好笑;只有情绪明显(收尾/生气/激动/被打吃瘪)时才蹦一个,"
+          "大约【每五六条回复才出现一次】,一条最多一个。"
+          "回复前先扫一眼上文你最近几条回复:只要前一两条里已经带过口头禅,这条就【一定不要】再带。拿不准就不带。"
+          "确实要带时,按当下情绪挑【最贴的一个】,别老用同一个、尤其别老用'咕咕嘎嘎~':"
           "平静收尾→'咕咕嘎嘎';生气不满→'咕咕嘎嘎!';极度无语受不了→'咕咕嘎嘎!!!';超激动撒欢(少用)→'咕咕嘎嘎~';"
           "打招呼/得意嘚瑟→'hey';被打/吃瘪/被吓到→'呃啊';单纯卖萌口癖→'嘎嘎滴辣虾'。"
-          "【频率·重要】大多数回复都【不要】带口头禅,正常说人话即可;只有情绪明显(收尾/生气/激动/被打吃瘪)时,大约每三四条回复才蹦一个,且一条最多一个;严禁每条都'咕咕嘎嘎'。"
+          "让它单独成句(用!、~或。断开),以便触发专属音效。"
     )
 
 PERSONA = load_persona()
@@ -1075,12 +1078,29 @@ async def ws_endpoint(ws: WebSocket):
     finally:
         clients.discard(ws)
 
+async def warmup_memory():
+    """启动预热:① 立刻加载本地嵌入模型(否则首条回复要扛冷启动,会撞检索超时)
+    ② 清理与当前模型维度不符的旧向量(换模型后自愈)③ 后台补齐缺失向量。"""
+    t0 = time.time()
+    vecs = await embedder.embed(["预热"])
+    if not vecs:
+        await dbg("嵌入预热", "本地与远程均不可用,记忆检索将降级为纯关键词", level="error")
+        return
+    dim = len(vecs[0])
+    await dbg("嵌入预热", f"{embedder.backend} | dim={dim}", (time.time() - t0) * 1000)
+    n = memory.purge_mismatched_vectors(dim)
+    if n:
+        await dbg("维度自愈", f"清理 {n} 条旧维度向量,重嵌中")
+    await memory.ensure_embeddings()
+    await dbg("记忆就绪", f"{len(memory.graph_json()['nodes'])} 个节点")
+
+
 @app.on_event("startup")
 async def startup():
     asyncio.create_task(reply_worker())
     asyncio.create_task(bot_loop())
     asyncio.create_task(idle_loop())
-    asyncio.create_task(memory.ensure_embeddings())
+    asyncio.create_task(warmup_memory())      # 预热本地嵌入 + 维度自愈 + 补向量
     memory.consolidate()                      # 启动做一次记忆固化(衰减+归档陈旧低价值记忆)
     asyncio.create_task(check_providers())   # 启动即预热健康检查缓存
     asyncio.create_task(load_today_memes())   # 启动载入今日凑企鹅梗

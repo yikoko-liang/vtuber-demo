@@ -8,8 +8,10 @@
 import asyncio
 import base64
 import json
+import os
 import threading
 import uuid
+from pathlib import Path
 
 import httpx
 import websockets
@@ -210,6 +212,9 @@ class CosyVoiceTTS:
         raise last
 
 
+LOCAL_FALLBACKS = ("BAAI/bge-small-zh-v1.5", "intfloat/multilingual-e5-small")
+
+
 class Embedder:
     """文本嵌入:本地 fastembed(bge-small-zh) 优先,DashScope 远程兜底。
     - 本地把网络从检索热路径上摘掉(~10-30ms/CPU),不依赖 torch;首跑联网下一次模型,之后离线。
@@ -240,6 +245,23 @@ class Embedder:
             )
         return self._client
 
+    @property
+    def backend(self) -> str:
+        """当前实际生效的后端,供启动日志/诊断用。"""
+        if self._local is not None:
+            return f"本地 {self.local_model}"
+        if self._local_tried:
+            return f"DashScope远程 {self.model}"
+        return "未加载"
+
+    @staticmethod
+    def _cache_dir() -> str:
+        # fastembed 默认缓存在系统临时目录(macOS 的 /var/folders/.../T),会被系统清理
+        # → 权重被删后报 NO_SUCHFILE。这里钉到持久目录,可用 FASTEMBED_CACHE 覆盖。
+        d = os.environ.get("FASTEMBED_CACHE") or str(Path.home() / ".cache" / "fastembed")
+        Path(d).mkdir(parents=True, exist_ok=True)
+        return d
+
     def _load_local(self):
         with self._lock:
             if self._local_tried:
@@ -247,12 +269,24 @@ class Embedder:
             self._local_tried = True
             try:
                 from fastembed import TextEmbedding
-                self._local = TextEmbedding(model_name=self.local_model)
-                print(f"[embed] 本地嵌入就绪: {self.local_model}")
             except Exception as e:
-                print(f"[embed] 本地嵌入不可用,回退 DashScope: {e}")
+                print(f"[embed] 未安装 fastembed,回退 DashScope: {e}")
                 self._local = None
-            return self._local
+                return None
+            cache = self._cache_dir()
+            # 首选中文小模型;若镜像缺 optimized onnx 等原因加载失败,退到多语言小模型
+            cands = [self.local_model] + [m for m in LOCAL_FALLBACKS if m != self.local_model]
+            for name in cands:
+                try:
+                    self._local = TextEmbedding(model_name=name, cache_dir=cache)
+                    self.local_model = name
+                    print(f"[embed] 本地嵌入就绪: {name}  (cache={cache})")
+                    return self._local
+                except Exception as e:
+                    print(f"[embed] 本地模型 {name} 加载失败: {e}")
+            print("[embed] 所有本地模型均不可用,回退 DashScope")
+            self._local = None
+            return None
 
     def _local_embed_sync(self, texts):
         # fastembed.embed 返回 numpy 数组生成器 → 统一成 list[list[float]]
