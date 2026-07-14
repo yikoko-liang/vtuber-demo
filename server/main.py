@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import time
+import traceback
 from pathlib import Path
 
 import uvicorn
@@ -166,7 +167,7 @@ def _profiles_list():
 
 async def broadcast(payload: dict):
     dead = []
-    for ws in clients:
+    for ws in list(clients):
         try:
             await ws.send_text(json.dumps(payload, ensure_ascii=False))
         except Exception:
@@ -440,6 +441,7 @@ async def reply_worker():
             await broadcast({"type": "state", "value": "idle"})
         except Exception as e:
             print("[reply] error:", e)
+            traceback.print_exc()
             await dbg("错误", f"流水线异常: {e}", level="error")
             await broadcast({"type": "reply_error", "msg": str(e)[:200]})
             await broadcast({"type": "state", "value": "idle"})
