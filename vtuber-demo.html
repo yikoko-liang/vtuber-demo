@@ -40,6 +40,8 @@
   nav button:hover:not(.active){background:var(--wash);color:var(--ink)}
   .status-chip{margin-left:auto;font-size:12px;color:var(--ink-soft);display:flex;gap:18px}
   .chip b{color:var(--lav-deep);font-weight:600}
+  .studio-link{color:var(--lav-deep);text-decoration:none;border:1px solid var(--line);border-radius:99px;padding:6px 12px;background:var(--wash);font-weight:600}
+  .studio-link:hover{border-color:var(--lav);background:var(--lav-soft)}
 
   .page{flex:1;display:none;overflow:hidden}
   .page.active{display:flex}
@@ -241,6 +243,7 @@
     <button data-page="settings">设置</button>
   </nav>
   <div class="status-chip">
+    <a class="studio-link" href="http://localhost:3000">← 切换主播</a>
     <span class="chip">LLM <b id="chipLLM">模拟</b></span>
     <span class="chip">TTS <b id="chipTTS">浏览器内置</b></span>
     <button class="dbg-btn" id="dbgToggle">🐞 调试</button>

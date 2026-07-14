@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>模块二 · 视频通话 — ringring</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="callpage precall">
+  <div class="callgrid">
+    <!-- 左：数字人视频 -->
+    <div class="videopane" id="stage">
+      <video id="botVideo" autoplay playsinline></video>
+
+      <div class="v-top">
+        <a class="badge" href="/">←</a>
+        <span class="badge">📹 ringring</span>
+        <span class="badge live-ui-inline" id="timerPill"><span id="timer">00:00</span> · <span id="credits"></span></span>
+        <span style="flex:1"></span>
+        <button class="badge btnbadge" id="fitBtn">画面：完整</button>
+        <span class="badge" id="creditsBadge" style="display:none"></span>
+        <span class="badge" id="healthBadge">检测中...</span>
+      </div>
+
+      <!-- 我的摄像头 PiP -->
+      <div class="pip-cam" id="pipWrap">
+        <video id="localPreview" autoplay playsinline muted></video>
+        <div class="off-hint">摄像头已关</div>
+      </div>
+
+      <!-- 底部控制条：麦克风 / 摄像头 / 提示 / 挂断 -->
+      <div class="v-controls live-ui">
+        <button class="vbtn" id="micBtn" title="麦克风">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+        <button class="vbtn" id="camBtn" title="摄像头">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        </button>
+        <span class="v-hint">说话可以打断</span>
+        <button class="vbtn hang" id="hangupBtn" title="挂断">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/></svg>
+        </button>
+      </div>
+      <div class="watermark">AI生成数字人</div>
+      <span class="lbl" id="micLabel" style="display:none"></span>
+      <span class="lbl" id="camLabel" style="display:none"></span>
+    </div>
+
+    <!-- 拖拽分隔条：左右拖动调节视频/对话宽度 -->
+    <div class="drag-handle" id="dragHandle" title="拖动调节宽度"><span></span></div>
+
+    <!-- 右：对话记录（实时字幕落进这里） -->
+    <div class="chatpane">
+      <div class="chat-head">
+        <span>💬 与 ringring 的对话 <span id="tsCount" class="ts-count"></span></span>
+        <span style="flex:1"></span>
+        <button class="small" id="tsExport">导出 .txt</button>
+        <button class="small" id="tsClear">清空</button>
+      </div>
+      <div class="chat-list" id="chatList">
+        <div class="chat-empty" id="chatEmpty">开始通话后，你和 ringring 说的每句话都会实时转写记录在这里<br /><small>（挂断时自动保存到 demo/transcripts/）</small></div>
+      </div>
+      <div class="chat-input">
+        <input type="text" id="chatInput" maxlength="500" disabled placeholder="发消息给 ringring（Enter 发送）· 也可以直接语音说话" />
+        <button class="chat-send" id="chatSend" disabled>发送</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 预呼叫层：配置 + 进度 + 错误 -->
+  <div class="precall-layer" id="precallLayer">
+    <div class="precall-card">
+      <div class="precall-head">
+        <img src="/assets/avatar" alt="ringring" />
+        <div class="name">ringring · 铃铃</div>
+        <div class="desc">左侧视频通话 + 右侧实时对话记录。会打开你的摄像头和麦克风，她能看到你、听到你，说话可以随时打断她。</div>
+      </div>
+
+      <div class="errbox" id="errBox"></div>
+
+      <button class="primary bigstart" id="startBtn">📹 开始视频通话</button>
+
+      <div class="box">
+        <h3>进度</h3>
+        <div class="steps" id="steps"></div>
+      </div>
+
+      <div class="box">
+        <h3>账单</h3>
+        <div class="billing" id="billing">挂断后显示本次计费时长</div>
+      </div>
+
+      <div class="box">
+        <details class="collapse">
+          <summary>设置：音色 / 人设 Prompt</summary>
+          <div class="inner">
+            <label class="field">音色</label>
+            <select id="voiceSel">
+              <option value="" selected>跟随默认（克隆音色优先）</option>
+              <option value="Tina">Tina —— 甜甜治愈音（系统）</option>
+              <option value="Momo">Momo 茉兔 —— 俏皮爱玩梗</option>
+              <option value="Qiao">Qiao 小乔妹 —— 甜中带刚（台湾腔）</option>
+              <option value="Angel">Angel 台普安琪 —— 微台湾腔超甜</option>
+              <option value="Cindy">Cindy 林欣宜 —— 软软台湾腔</option>
+              <option value="Sunnybobi">Sunnybobi 知芝 —— 外向邻家女孩</option>
+              <option value="Serena">Serena 苏瑶 —— 温柔挂</option>
+            </select>
+            <label class="field">自定义音色 ID（留空用上方选择）</label>
+            <input type="text" id="voiceCustom" placeholder="例如 ringringvoice01" />
+            <label class="field">人设 Prompt（persona_call.txt，可编辑）</label>
+            <textarea id="personaText"></textarea>
+            <div style="margin-top:8px;display:flex;gap:8px">
+              <button class="small" id="personaSave">保存为默认</button>
+              <button class="small" id="personaReset">恢复出厂</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- 日志抽屉 -->
+  <details class="logdrawer">
+    <summary>调试日志</summary>
+    <div class="log" id="logBox"></div>
+  </details>
+
+  <script>window.DEMO_MODE = 'call';</script>
+  <script src="https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.1.9/aliyun-rtc-sdk.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

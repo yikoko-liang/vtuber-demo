@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#080b16" />
+  <title>Virtual Studio · 选择主播</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <main>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">VS</span><span>VIRTUAL STUDIO</span></div>
+      <div class="system-state"><i></i><span id="systemText">正在检查本地服务</span></div>
+    </header>
+
+    <section class="intro">
+      <p class="eyebrow">SELECT YOUR HOST</p>
+      <h1>今天和谁一起开播？</h1>
+      <p class="lead">两个主播、两套独立服务。选择一种互动方式进入体验。</p>
+    </section>
+
+    <section class="host-grid" aria-label="主播列表">
+      <article class="host-card live-card" data-service="live">
+        <div class="portrait-wrap">
+          <img src="/assets/ringring-live.jpg" alt="凑企鹅主播形象" />
+          <div class="portrait-shade"></div>
+          <span class="mode-label">LIVE2D · AI STREAM</span>
+        </div>
+        <div class="host-content">
+          <div class="host-heading">
+            <div>
+              <p class="host-kicker">弹幕直播主播</p>
+              <h2>凑企鹅</h2>
+            </div>
+            <span class="status" data-status><i></i><b>检查中</b></span>
+          </div>
+          <p class="description">Live2D 弹幕直播、流式大模型回复、克隆音色、自动弹幕与长期记忆图谱。</p>
+          <div class="tags"><span>弹幕互动</span><span>语音合成</span><span>记忆 RAG</span></div>
+          <a class="enter" data-enter href="http://localhost:8000/">
+            进入直播间 <span>↗</span>
+          </a>
+        </div>
+      </article>
+
+      <article class="host-card vidu-card" data-service="vidus1">
+        <div class="portrait-wrap">
+          <img src="/assets/ringring-vidus1.png" alt="铃铃主播形象" />
+          <div class="portrait-shade"></div>
+          <span class="mode-label">VIDU S1 · REALTIME</span>
+        </div>
+        <div class="host-content">
+          <div class="host-heading">
+            <div>
+              <p class="host-kicker">实时视频数字人</p>
+              <h2>铃铃 ringring</h2>
+            </div>
+            <span class="status" data-status><i></i><b>检查中</b></span>
+          </div>
+          <p class="description">虚拟人直播、面对面视频通话、游戏画面陪玩、一起看视频，以及双向实时语音字幕。</p>
+          <div class="tags"><span>虚拟人直播</span><span>视频通话</span><span>游戏陪玩</span><span>一起看</span></div>
+          <p class="billing">会话上线后按 Vidu S1 规则消耗积分，挂断即停止。</p>
+          <a class="enter" data-enter href="http://localhost:3070/">
+            进入互动空间 <span>↗</span>
+          </a>
+        </div>
+      </article>
+    </section>
+
+    <footer>
+      <span>LOCAL ORCHESTRATION</span>
+      <button id="refreshButton" type="button">重新检查服务</button>
+    </footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

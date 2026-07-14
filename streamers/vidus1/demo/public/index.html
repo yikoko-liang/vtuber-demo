@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ringring · Vidu S1 实时互动数字人 Demo</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="topbar">
+    <img class="avatar" src="/assets/avatar" alt="ringring" />
+    <div class="title">ringring 数字人 Demo <small>Vidu S1 · 阿里云 ARTC</small></div>
+    <div class="spacer"></div>
+    <a class="badge" href="http://localhost:3000">← 切换主播</a>
+    <span class="badge" id="creditsBadge" style="display:none"></span>
+    <span class="badge" id="healthBadge">检测中...</span>
+  </div>
+
+  <div class="home">
+    <div class="hero">
+      <img src="/assets/avatar" alt="ringring" />
+      <div>
+        <h1>你好呀，我是铃铃 ringring！</h1>
+        <p>20 岁元气女大学生 · 甜甜的治愈音 · 共情力拉满<br />
+        基于 Vidu S1 流式视频生成模型的实时互动数字人，选择一个模式开始体验吧～</p>
+      </div>
+    </div>
+
+    <div class="cards">
+      <a class="card live-card" id="liveModuleCard" href="http://localhost:3080/">
+        <div class="icon">📡</div>
+        <h2>模块一 · 虚拟人直播</h2>
+        <p>让 ringring 正式开播：自动生成观众弹幕、模拟进房关注和礼物事件，按身份与优先级翻牌，并实时语音动作回应。</p>
+        <span class="go">进入虚拟人直播 →</span>
+      </a>
+      <a class="card" href="/call.html">
+        <div class="icon">📹</div>
+        <h2>模块二 · 视频通话</h2>
+        <p>打开摄像头和麦克风，与 ringring 面对面实时视频通话。她能"看到"你的画面、听到你说话，实时回应与陪伴。</p>
+        <span class="go">进入视频通话 →</span>
+      </a>
+      <a class="card" href="/play.html">
+        <div class="icon">🎮</div>
+        <h2>模块三 · 游戏陪玩</h2>
+        <p>把游戏画面共享给 ringring，加上麦克风语音，她会实时观战：欢呼、吐槽、提醒、打气，像开黑语音一样热闹。</p>
+        <span class="go">进入游戏陪玩 →</span>
+      </a>
+      <a class="card" href="/watch.html">
+        <div class="icon">🎬</div>
+        <h2>模块四 · 实时视频</h2>
+        <p>上传一个本地视频实时播放，画面和声音作为实时信号推给 ringring，她像坐你旁边一起看：跟着剧情惊叹、吐槽、陪你聊。</p>
+        <span class="go">进入一起看 →</span>
+      </a>
+    </div>
+
+    <div class="note">
+      💡 <b>计费提示</b>：会话从数字人上线（bot ready）开始计费，3 积分 / 2 秒；单次会话上限 600 秒，挂断即停止。
+      账户至少需要 45 积分才能创建会话。<br />
+      🔊 <b>音色</b>：当前默认使用系统音色 Tina（甜甜的治愈音，契合人设）；后续可用 voice.wav 克隆专属音色（前 10 次免费）。<br />
+      🌐 推荐使用最新版 Chrome 浏览器；首次使用请允许摄像头 / 麦克风 / 屏幕共享权限。
+    </div>
+  </div>
+
+  <script>
+    document.getElementById('liveModuleCard').href = `http://${location.hostname}:3080/`;
+    fetch('/api/health').then(r => r.json()).then(h => {
+      const b = document.getElementById('healthBadge');
+      if (h.keyOk) { b.textContent = '✓ API 已连通 ' + h.host; b.classList.add('ok'); }
+      else { b.textContent = 'API 连接失败'; b.classList.add('err'); b.title = h.detail || ''; }
+    }).catch(() => {
+      const b = document.getElementById('healthBadge');
+      b.textContent = '服务未连接'; b.classList.add('err');
+    });
+    fetch('/api/credits').then(r => r.ok ? r.json() : null).then(c => {
+      if (!c) return;
+      const b = document.getElementById('creditsBadge');
+      b.style.display = '';
+      b.textContent = '积分余额 ' + (c.total ?? '?');
+      b.classList.add(Number(c.total) >= 45 ? 'ok' : 'err');
+      if (Number(c.total) < 45) b.title = '创建会话需要 ≥45 积分';
+    }).catch(() => {});
+  </script>
+</body>
+</html>

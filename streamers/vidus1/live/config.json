@@ -1,0 +1,15 @@
+{
+  "host": "auto",
+  "port": 3080,
+  "voice": "ringringvoice01",
+  "danmakuModel": "deepseek-v4-pro",
+  "sendIntervalMs": 5000,
+  "queueMax": 12,
+  "genIntervalMs": 2500,
+  "danmakuProvider": "deepseek",
+  "asr": {
+    "wsUrl": "wss://dashscope.aliyuncs.com/api-ws/v1/inference/",
+    "model": "fun-asr-realtime"
+  },
+  "voiceDanmakuRatio": 0.25
+}

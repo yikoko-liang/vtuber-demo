@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ringring 虚拟人直播 · Vidu S1</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">
+      <img src="/assets/avatar" alt="ringring" class="avatar">
+      <div>
+        <div class="title">ringring 虚拟人直播 <span class="title-sub">AI VTUBER · Vidu S1</span></div>
+        <div class="modelrow">
+          <span class="chip">LLM 🔴 <b id="chipLlm">deepseek</b></span>
+          <span class="chip">数字人 🔴 <b>vidu-s1</b></span>
+          <span class="chip">字幕 <b id="chipAsr">fun-asr</b></span>
+        </div>
+      </div>
+    </div>
+    <div class="statusbox">
+      <span id="stateBadge" class="badge off">未开播</span>
+      <span id="timer" class="timer"></span>
+      <span id="credits" class="credits"></span>
+    </div>
+    <div class="actions">
+      <a id="moduleHomeLink" class="back-link" href="http://localhost:3070/">← 模块首页</a>
+      <label class="switch" title="LLM 观众弹幕引擎">
+        <input type="checkbox" id="engineToggle" checked disabled>
+        <span>弹幕引擎</span>
+      </label>
+      <button id="startBtn">▶ 开始直播</button>
+      <button id="hangupBtn" class="danger" disabled>下播</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="stage">
+      <video id="botVideo" autoplay playsinline></video>
+      <div id="placeholder">
+        <img src="/assets/avatar" alt="ringring">
+        <p id="phText">点击「开始直播」创建 Vidu S1 会话（上线后 3积分/2秒 计费）</p>
+      </div>
+      <div id="danmakuLayer"></div>
+
+      <!-- 小黑板：正在回应的弹幕 + 她的实时回复（fun-asr 转写） -->
+      <div id="board" class="hidden">
+        <div class="board-pin">📌</div>
+        <div id="boardTarget"><span class="bt-label">回应中</span><span id="btWho"></span><span id="btText"></span></div>
+        <div id="boardReply"><span class="br-name">ringring</span><span id="brText" class="chalk"></span><span id="brCursor" class="cursor"></span></div>
+      </div>
+    </section>
+
+    <div id="splitter" title="拖动调节宽度"></div>
+
+    <aside id="chatPanel">
+      <div class="panel-head">
+        <span>弹幕</span>
+        <span id="queueInfo" class="queue-info"></span>
+      </div>
+      <div id="chatList"></div>
+      <div id="quickRow">
+        <button class="qk">比个心～</button><button class="qk">转个圈看看！</button><button class="qk">挥挥手呀</button><button class="qk">今天吃了什么呀</button><button class="qk">铃铛好可爱！</button>
+      </div>
+      <div id="inputRow">
+        <select id="tierSel" title="以什么身份互动">
+          <option value="iron" selected>⚡铁粉</option>
+          <option value="top1">🏆榜一</option>
+          <option value="topn">💎榜单</option>
+          <option value="new">🌱新粉</option>
+        </select>
+        <select id="typeSel" title="互动类型">
+          <option value="danmaku" selected>💬 弹幕</option>
+          <option value="voice">🎙️ 语音弹幕</option>
+          <option value="gift:小心心×10">🎁 小心心</option>
+          <option value="gift:奶茶">🎁 奶茶</option>
+          <option value="gift:蛋糕">🎁 蛋糕</option>
+          <option value="gift:火箭">🎁 火箭</option>
+          <option value="gift:超级火箭">🎁 超级火箭</option>
+          <option value="gift:星之守护">🎁 星之守护</option>
+          <option value="follow">💗 关注</option>
+          <option value="enter">🚪 进房</option>
+        </select>
+        <input id="nickInput" value="你" maxlength="12" title="你的昵称">
+        <input id="textInput" placeholder="发条弹幕（手动优先送达）" maxlength="60" disabled>
+        <button id="sendBtn" disabled>发送</button>
+      </div>
+    </aside>
+  </main>
+
+  <details id="logBox">
+    <summary>调试日志</summary>
+    <div id="logList"></div>
+  </details>
+
+  <script src="https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.1.9/aliyun-rtc-sdk.js"></script>
+  <script src="/live.js"></script>
+</body>
+</html>

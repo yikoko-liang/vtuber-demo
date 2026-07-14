@@ -9,3 +9,7 @@ server/__pycache__/
 Hiyori_backup/
 /gugugaga.WAV
 server/memories/
+
+# Vidu S1 本地密钥与运行时对话记录
+streamers/vidus1/demo/config.local.json
+streamers/vidus1/demo/transcripts/

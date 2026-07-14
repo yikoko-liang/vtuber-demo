@@ -1,0 +1,13 @@
+{
+  "apiKeyId": "",
+  "apiKey": "",
+  "host": "auto",
+  "port": 3070,
+  "dashscopeApiKey": "",
+  "asr": {
+    "wsUrl": "wss://dashscope.aliyuncs.com/api-ws/v1/inference/",
+    "model": "fun-asr-realtime"
+  },
+  "defaultVoice": "Tina",
+  "avatarFile": "ringring_new.png"
+}

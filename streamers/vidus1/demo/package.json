@@ -1,0 +1,15 @@
+{
+  "name": "vidu-s1-digital-human-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vidu S1 实时互动数字人 Demo（视频通话 + 屏幕共享游戏陪玩）",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "ws": "^8.18.0"
+  }
+}

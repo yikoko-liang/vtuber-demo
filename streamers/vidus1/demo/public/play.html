@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>模块三 · 游戏陪玩 — ringring</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="playpage precall">
+  <div class="topbar">
+    <img class="avatar" src="/assets/avatar" alt="ringring" />
+    <div class="title">🎮 游戏陪玩数字人 <small>左边你的游戏画面 · 右边 ringring 实时观战</small></div>
+    <div class="spacer"></div>
+    <span class="badge live-ui-inline" id="timerPill"><span id="timer">00:00</span> · <span id="credits"></span></span>
+    <span class="badge" id="creditsBadge" style="display:none"></span>
+    <span class="badge" id="healthBadge">检测中...</span>
+    <a class="badge" href="/">← 返回首页</a>
+  </div>
+
+  <div class="playgrid" id="playGrid">
+    <!-- 左：共享的游戏画面 -->
+    <div class="screenpane" id="stage">
+      <video id="localPreview" autoplay playsinline muted></video>
+      <span class="pane-label">共享中的游戏画面（同步推给 ringring）</span>
+      <div class="screen-placeholder" id="screenPh">
+        <div class="icon">🖥️</div>
+        <div class="tip">还没有共享画面。点击下方按钮选择要共享的<b>游戏窗口</b>（也可以选整个屏幕）。<br />这个画面会作为视频流实时推给数字人，她能"看到"并陪你互动。</div>
+        <button class="primary" id="pickScreenBtn">选择共享画面</button>
+      </div>
+    </div>
+
+    <!-- 右：竖版数字人 + 对话记录 -->
+    <div class="botpane">
+      <div class="video-wrap">
+        <video id="botVideo" autoplay playsinline></video>
+
+        <!-- 底部控制条 -->
+        <div class="v-controls compact live-ui">
+          <button class="vbtn" id="micBtn" title="麦克风">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          </button>
+          <span class="v-hint">说话可以打断</span>
+          <button class="vbtn hang" id="hangupBtn" title="挂断">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/></svg>
+          </button>
+        </div>
+        <div class="watermark">AI生成数字人</div>
+      </div>
+
+      <!-- 对话记录（实时字幕落进这里） -->
+      <div class="chatpane slim">
+        <div class="chat-head">
+          <span>💬 对话记录 <span id="tsCount" class="ts-count"></span></span>
+          <span style="flex:1"></span>
+          <button class="small" id="tsExport">导出</button>
+          <button class="small" id="tsClear">清空</button>
+        </div>
+        <div class="chat-list" id="chatList">
+          <div class="chat-empty" id="chatEmpty">开始陪玩后，双方语音实时转写记录在这里<br /><small>（挂断时自动保存到 demo/transcripts/）</small></div>
+        </div>
+        <div class="chat-input">
+          <input type="text" id="chatInput" maxlength="500" disabled placeholder="发消息（Enter）· 也可语音" />
+          <button class="chat-send" id="chatSend" disabled>发送</button>
+        </div>
+      </div>
+
+      <!-- 预呼叫层 -->
+      <div class="precall-layer" id="precallLayer">
+        <div class="precall-card">
+          <div class="precall-head">
+            <img src="/assets/avatar" alt="ringring" style="width:72px;height:72px" />
+            <div class="name">ringring · 铃铃</div>
+            <div class="desc">先在左边选好共享画面，再开始陪玩。她会实时观战：欢呼、吐槽、提醒、打气，对话会转写记录在右侧面板。</div>
+          </div>
+
+          <div class="errbox" id="errBox"></div>
+
+          <button class="primary bigstart" id="startBtn" disabled>🎮 开始陪玩（先选共享画面）</button>
+
+          <div class="box">
+            <h3>进度</h3>
+            <div class="steps" id="steps"></div>
+          </div>
+
+          <div class="box">
+            <h3>账单</h3>
+            <div class="billing" id="billing">挂断后显示本次计费时长</div>
+          </div>
+
+          <div class="box">
+            <details class="collapse">
+              <summary>设置：音色 / 人设 Prompt</summary>
+              <div class="inner">
+                <label class="field">音色</label>
+                <select id="voiceSel">
+                  <option value="" selected>跟随默认（克隆音色优先）</option>
+                  <option value="Tina">Tina —— 甜甜治愈音（系统）</option>
+                  <option value="Momo">Momo 茉兔 —— 俏皮爱玩梗</option>
+                  <option value="Qiao">Qiao 小乔妹 —— 甜中带刚（台湾腔）</option>
+                  <option value="Angel">Angel 台普安琪 —— 微台湾腔超甜</option>
+                  <option value="Cindy">Cindy 林欣宜 —— 软软台湾腔</option>
+                  <option value="Sunnybobi">Sunnybobi 知芝 —— 外向邻家女孩</option>
+                  <option value="Serena">Serena 苏瑶 —— 温柔挂</option>
+                </select>
+                <label class="field">自定义音色 ID（留空用上方选择）</label>
+                <input type="text" id="voiceCustom" placeholder="例如 ringringvoice01" />
+                <label class="field">人设 Prompt（persona_play.txt，可编辑）</label>
+                <textarea id="personaText"></textarea>
+                <div style="margin-top:8px;display:flex;gap:8px">
+                  <button class="small" id="personaSave">保存为默认</button>
+                  <button class="small" id="personaReset">恢复出厂</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 日志抽屉 -->
+  <details class="logdrawer">
+    <summary>调试日志</summary>
+    <div class="log" id="logBox"></div>
+  </details>
+
+  <script>window.DEMO_MODE = 'play';</script>
+  <script src="https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.1.9/aliyun-rtc-sdk.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
